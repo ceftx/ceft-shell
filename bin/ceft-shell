@@ -1239,6 +1239,475 @@ cmd_preset() {
     esac
 }
 
+# ── Plymouth (pantalla mientras el sistema monta y se apaga) ────────
+# No toca el bootloader. `set` solo corre plymouth-set-default-theme -R.
+# `initramfs` solo corre si se pide: agrega el hook plymouth si falta y después mkinitcpio -P.
+# CEFT_AS_ROOT=1 hace el trabajo sin sudo (pruebas). CEFT_PLYMOUTH_SET / CEFT_PLYMOUTH_BIN
+# vacíos simulan que el programa no está; una ruta reemplaza el binario.
+ply_elevated() { [ "$(id -u)" -eq 0 ] || [ "${CEFT_AS_ROOT:-}" = 1 ]; }
+
+ply_as_root() {
+    if ply_elevated; then "$@"; return; fi
+    if [ -t 0 ]; then sudo "$@"; return; fi
+    if sudo -n true 2>/dev/null; then sudo -n "$@"; return; fi
+    printf 'NEED_TTY\n'
+    exit 2
+}
+
+ply_bin() {
+    local b
+    if [ -n "${CEFT_PLYMOUTH_SET+x}" ]; then
+        b=$CEFT_PLYMOUTH_SET
+        [ -n "$b" ] && [ -x "$b" ] || return 1
+        printf '%s\n' "$b"
+        return 0
+    fi
+    b=$(command -v plymouth-set-default-theme 2>/dev/null || true)
+    if [ -z "$b" ] && [ -x /usr/bin/plymouth-set-default-theme ]; then
+        b=/usr/bin/plymouth-set-default-theme
+    fi
+    [ -n "$b" ] || return 1
+    printf '%s\n' "$b"
+}
+
+ply_mkinitcpio() {
+    local b
+    if [ -n "${CEFT_MKINITCPIO+x}" ]; then
+        b=$CEFT_MKINITCPIO
+    else
+        b=$(command -v mkinitcpio 2>/dev/null || true)
+    fi
+    [ -n "$b" ] && [ -x "$b" ] || return 1
+    printf '%s\n' "$b"
+}
+
+ply_status() {
+    local mode=text
+    [ "${1:-0}" = 1 ] && mode=json
+    if ! has python3; then
+        if [ "$mode" = json ]; then
+            printf '%s\n' '{"installed":false,"has_command":false,"themes":[],"error":"falta python3"}'
+            return 0
+        fi
+        die "falta python3"
+    fi
+    python3 -I - "$mode" <<'PY'
+import glob, json, os, re, shutil, subprocess, sys
+
+THEME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+mode = sys.argv[1]
+data = {
+    "installed": False,
+    "has_command": False,
+    "themes_dir": os.environ.get("CEFT_PLYMOUTH_THEMES", "/usr/share/plymouth/themes"),
+    "themes_dir_ok": False,
+    "themes": [],
+    "current": "",
+    "list_error": "",
+    "hook_file": os.environ.get("CEFT_MKINITCPIO_CONF", "/etc/mkinitcpio.conf"),
+    "hook_exists": False,
+    "hook_readable": False,
+    "hook_present": False,
+    "hook_line": "",
+    "cmdline_now": False,
+    "boot": [],
+    "error": "",
+}
+
+def exe(name):
+    env = {"plymouth-set-default-theme": "CEFT_PLYMOUTH_SET", "plymouth": "CEFT_PLYMOUTH_BIN"}
+    key = env.get(name)
+    if key and key in os.environ:
+        p = os.environ[key]
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+        return ""
+    found = shutil.which(name)
+    if found:
+        return found
+    for cand in ("/usr/bin/" + name, "/usr/sbin/" + name):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return ""
+
+def keep(name):
+    name = name.strip().lstrip("*").strip()
+    return name if THEME_RE.match(name) else ""
+
+def words_have_splash(line):
+    words = line.split()
+    return "quiet" in words and "splash" in words
+
+def analyze_boot(path):
+    item = {"path": path, "readable": True, "lines": 0, "with_splash": 0}
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read()
+    except OSError:
+        item["readable"] = False
+        return item
+    base = os.path.basename(path)
+    found = []
+    if path.rstrip("/").endswith("/etc/default/grub") or base == "grub":
+        for raw in text.splitlines():
+            s = raw.strip()
+            if not s or s.startswith("#") or "=" not in s:
+                continue
+            key, val = s.split("=", 1)
+            if key.strip() in ("GRUB_CMDLINE_LINUX_DEFAULT", "GRUB_CMDLINE_LINUX"):
+                val = val.strip().strip("'\"")
+                if val:
+                    found.append(val)
+    elif "/loader/entries/" in path.replace("\\", "/"):
+        for raw in text.splitlines():
+            s = raw.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.lower().startswith("options"):
+                rest = s.split(None, 1)
+                if len(rest) > 1 and rest[1].strip():
+                    found.append(rest[1].strip())
+    else:
+        for raw in text.splitlines():
+            s = raw.strip()
+            if not s or s.startswith("#") or s.startswith("//"):
+                continue
+            key, sep, val = s.partition(":")
+            if sep and key.strip().lower() in ("kernel_cmdline", "cmdline") and val.strip():
+                found.append(val.strip())
+    item["lines"] = len(found)
+    item["with_splash"] = sum(1 for line in found if words_have_splash(line))
+    return item
+
+try:
+    setter = exe("plymouth-set-default-theme")
+    data["has_command"] = bool(setter)
+    data["installed"] = bool(setter or exe("plymouth"))
+    names = []
+    seen = set()
+
+    def add(name):
+        name = keep(name)
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+
+    tdir = data["themes_dir"]
+    if os.path.isdir(tdir):
+        data["themes_dir_ok"] = True
+        for dirpath, dirnames, files in os.walk(tdir):
+            rel = os.path.relpath(dirpath, tdir)
+            depth = 0 if rel == "." else rel.count(os.sep) + 1
+            if depth > 2:
+                dirnames[:] = []
+                continue
+            for fn in files:
+                if fn.endswith(".plymouth"):
+                    add(fn[: -len(".plymouth")])
+                if len(seen) >= 200:
+                    break
+            if len(seen) >= 200:
+                break
+    if setter:
+        try:
+            listed = subprocess.run([setter, "--list"], capture_output=True, text=True, timeout=8)
+            blob = ((listed.stdout or "") + "\n" + (listed.stderr or "")).strip()
+            if listed.returncode != 0:
+                data["list_error"] = blob.splitlines()[-1] if blob else "plymouth-set-default-theme --list falló"
+            else:
+                for line in (listed.stdout or "").splitlines():
+                    add(line)
+        except subprocess.TimeoutExpired:
+            data["list_error"] = "plymouth-set-default-theme --list no respondió"
+        except OSError as exc:
+            data["list_error"] = str(exc)
+        try:
+            cur = subprocess.run([setter], capture_output=True, text=True, timeout=8)
+            if cur.returncode == 0:
+                lines = [ln.strip() for ln in (cur.stdout or "").splitlines() if ln.strip()]
+                if lines:
+                    last = lines[-1]
+                    if "=" in last and " " not in last.split("=", 1)[0]:
+                        data["current"] = keep(last.split("=", 1)[1])
+                    else:
+                        data["current"] = keep(last.split()[-1])
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+    if not data["current"]:
+        for conf in (
+            os.environ.get("CEFT_PLYMOUTH_CONF", ""),
+            "/etc/plymouth/plymouthd.conf",
+            "/usr/share/plymouth/plymouthd.defaults",
+            "/etc/plymouth/plymouthd.defaults",
+        ):
+            if not conf or not os.path.isfile(conf):
+                continue
+            try:
+                for raw in open(conf, encoding="utf-8", errors="replace"):
+                    s = raw.strip()
+                    if s.startswith("#") or "=" not in s:
+                        continue
+                    key, val = s.split("=", 1)
+                    if key.strip().lower() == "theme":
+                        data["current"] = keep(val.strip().strip("'\""))
+                        break
+            except OSError:
+                continue
+            if data["current"]:
+                break
+    data["themes"] = sorted(names, key=str.lower)
+
+    conf = data["hook_file"]
+    data["hook_exists"] = os.path.isfile(conf)
+    data["hook_readable"] = data["hook_exists"] and os.access(conf, os.R_OK)
+    if data["hook_readable"]:
+        try:
+            chosen = ""
+            for raw in open(conf, encoding="utf-8", errors="replace"):
+                s = raw.strip()
+                if not s or s.startswith("#"):
+                    continue
+                if re.match(r"HOOKS\s*=", s):
+                    chosen = s
+            data["hook_line"] = chosen
+            m = re.search(r"\(([^)]*)\)", chosen)
+            if m:
+                data["hook_present"] = "plymouth" in m.group(1).split()
+        except OSError:
+            data["hook_readable"] = False
+
+    proc = os.environ.get("CEFT_PROC_CMDLINE", "/proc/cmdline")
+    try:
+        data["cmdline_now"] = words_have_splash(open(proc, encoding="utf-8", errors="replace").read())
+    except OSError:
+        data["cmdline_now"] = False
+
+    if "CEFT_BOOT_FILES" in os.environ:
+        candidates = [p for p in os.environ["CEFT_BOOT_FILES"].split(":") if p]
+    else:
+        candidates = []
+        for c in (
+            "/boot/limine.conf",
+            "/efi/limine.conf",
+            "/boot/efi/limine.conf",
+            "/boot/EFI/BOOT/limine.conf",
+            "/boot/EFI/limine.conf",
+            "/etc/default/grub",
+        ):
+            if os.path.lexists(c):
+                candidates.append(c)
+        for pattern in (
+            "/boot/loader/entries/*.conf",
+            "/efi/loader/entries/*.conf",
+            "/boot/efi/loader/entries/*.conf",
+        ):
+            candidates.extend(sorted(glob.glob(pattern)))
+    seen_boot = set()
+    for path in candidates:
+        if path in seen_boot:
+            continue
+        seen_boot.add(path)
+        data["boot"].append(analyze_boot(path))
+except Exception as exc:
+    data["error"] = str(exc)
+
+if mode == "json":
+    print(json.dumps(data, ensure_ascii=False))
+else:
+    if data["error"]:
+        print("error: " + data["error"])
+    if not data["installed"]:
+        print("Plymouth no está instalado")
+    elif not data["has_command"]:
+        print("Falta plymouth-set-default-theme")
+    print("Tema actual: " + (data["current"] or "(ninguno)"))
+    if data["themes"]:
+        print("Temas (" + str(len(data["themes"])) + "): " + ", ".join(data["themes"]))
+    elif data["list_error"]:
+        print("No pude listar temas: " + data["list_error"])
+    else:
+        print("No hay temas en " + data["themes_dir"])
+    if not data["hook_exists"]:
+        print("Hook: no existe " + data["hook_file"])
+    elif not data["hook_readable"]:
+        print("Hook: no pude leer " + data["hook_file"])
+    else:
+        print("Hook plymouth: " + ("sí" if data["hook_present"] else "no"))
+    print("Este arranque: " + ("con quiet splash" if data["cmdline_now"] else "sin quiet splash"))
+    if not data["boot"]:
+        print("Bootloader: no encontré limine, systemd-boot ni grub")
+    for b in data["boot"]:
+        if not b["readable"]:
+            print(b["path"] + ": no pude leerlo")
+        elif not b["lines"]:
+            print(b["path"] + ": sin línea de kernel")
+        elif b["with_splash"] == b["lines"]:
+            print(b["path"] + ": quiet splash")
+        else:
+            print(b["path"] + ": sin quiet splash en " + str(b["lines"] - b["with_splash"]) + " línea(s)")
+PY
+}
+
+ply_require_theme() {
+    local name=$1 st err
+    [ -n "$name" ] || die "uso: ceft-shell plymouth set <tema>"
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "nombre de tema inválido: $name"
+    [ "${#name}" -le 64 ] || die "nombre de tema inválido: $name"
+    st=$(ply_status 1) || die "no pude leer los temas de Plymouth"
+    if ! err=$(NAME="$name" python3 -I -c '
+import json, os, sys
+raw = sys.stdin.read()
+start = raw.find("{")
+if start < 0:
+    sys.exit("no pude leer el estado de Plymouth")
+d = json.loads(raw[start:])
+if d.get("error"):
+    sys.exit(d["error"])
+if not d.get("has_command"):
+    sys.exit("Plymouth no está instalado (falta plymouth-set-default-theme)")
+name = os.environ["NAME"]
+if name not in (d.get("themes") or []):
+    sys.exit("el tema «%s» no está instalado" % name)
+' <<<"$st" 2>&1); then
+        die "${err:-no pude validar el tema}"
+    fi
+}
+
+ply_set_root() {
+    local name=$1 bin
+    bin=$(ply_bin) || die "Plymouth no está instalado (falta plymouth-set-default-theme)"
+    info "Tema de Plymouth: «$name»"
+    info "Se ejecuta: plymouth-set-default-theme -R $name"
+    info "Eso guarda el tema y regenera el initramfs. No se modifica el bootloader."
+    "$bin" -R "$name"
+    ok "Tema de Plymouth: $name. Initramfs regenerado. Bootloader sin cambios."
+}
+
+ply_set() {
+    local elevated=$1 name=$2
+    ply_require_theme "$name"
+    if [ "$elevated" = 1 ] || ply_elevated; then
+        ply_set_root "$name"
+        return
+    fi
+    ply_as_root "$CEFT_DIR/bin/ceft-shell" plymouth --elevated set "$name"
+}
+
+ply_initramfs_root() {
+    local conf=$1 mk out status line
+    mk=$(ply_mkinitcpio) || die "no está mkinitcpio. No modifiqué $conf."
+    out=$(python3 -I - "$conf" <<'PY'
+import os, re, shutil, sys, time
+
+path = sys.argv[1]
+text = open(path, encoding="latin-1").read()
+lines = text.splitlines(keepends=True)
+idx = None
+for i, line in enumerate(lines):
+    stripped = line.lstrip()
+    if not stripped.strip() or stripped.startswith("#"):
+        continue
+    if re.match(r"HOOKS\s*=", stripped):
+        idx = i
+if idx is None:
+    print("missing")
+    sys.exit(0)
+line = lines[idx]
+m = re.search(r"\(([^)]*)\)", line)
+if not m:
+    print("noparens")
+    sys.exit(0)
+hooks = m.group(1).split()
+if "plymouth" in hooks:
+    print("already")
+    sys.exit(0)
+if "udev" in hooks:
+    hooks.insert(hooks.index("udev") + 1, "plymouth")
+    where = "udev"
+elif "systemd" in hooks:
+    hooks.insert(hooks.index("systemd") + 1, "plymouth")
+    where = "systemd"
+elif "base" in hooks:
+    hooks.insert(hooks.index("base") + 1, "plymouth")
+    where = "base"
+else:
+    hooks.insert(0, "plymouth")
+    where = "inicio"
+new = line[: m.start(1)] + " ".join(hooks) + line[m.end(1) :]
+bak = path + ".ceft-backup-" + time.strftime("%Y%m%d-%H%M%S")
+shutil.copy2(path, bak)
+tmp = path + ".ceft-tmp"
+with open(tmp, "w", encoding="latin-1") as fh:
+    fh.write("".join(lines[:idx] + [new] + lines[idx + 1 :]))
+os.chmod(tmp, os.stat(path).st_mode)
+os.replace(tmp, path)
+print("added after " + where)
+print("backup " + bak)
+print("hooks " + " ".join(hooks))
+PY
+    ) || die "no pude editar $conf"
+    status=${out%%$'\n'*}
+    case $status in
+        already)
+            info "El hook plymouth ya estaba en $conf"
+            ;;
+        added*)
+            info "Hook plymouth agregado ($status)"
+            while IFS= read -r line; do
+                case $line in
+                    backup\ *) info "Copia: ${line#backup }" ;;
+                    hooks\ *) info "HOOKS: ${line#hooks }" ;;
+                esac
+            done <<<"$out"
+            ;;
+        missing)
+            die "no hay una línea HOOKS= activa en $conf. No corrí mkinitcpio."
+            ;;
+        noparens)
+            die "la línea HOOKS= de $conf no usa paréntesis. No la modifiqué ni corrí mkinitcpio."
+            ;;
+        *)
+            die "no pude editar $conf ($status)"
+            ;;
+    esac
+    info "Se ejecuta: mkinitcpio -P"
+    info "No se modifica el bootloader."
+    "$mk" -P
+    ok "Initramfs regenerado. Bootloader sin cambios."
+}
+
+ply_initramfs() {
+    local elevated=$1 st
+    st=$(ply_status 1) || die "no pude leer el estado de Plymouth"
+    python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("installed") else 1)' <<<"$st" \
+        || die "Plymouth no está instalado. No modifiqué el initramfs ni corrí mkinitcpio."
+    local conf=${CEFT_MKINITCPIO_CONF:-/etc/mkinitcpio.conf}
+    [ -f "$conf" ] || die "no existe $conf"
+    if [ "$elevated" = 1 ] || ply_elevated; then
+        ply_initramfs_root "$conf"
+        return
+    fi
+    ply_as_root "$CEFT_DIR/bin/ceft-shell" plymouth --elevated initramfs
+}
+
+cmd_plymouth() {
+    local json=0 elevated=0 a
+    local -a pos=()
+    for a in "$@"; do
+        case $a in
+            --json) json=1 ;;
+            --elevated) elevated=1 ;;
+            *) pos+=("$a") ;;
+        esac
+    done
+    local sub=${pos[0]:-status}
+    case $sub in
+        status|list|"") ply_status "$json" ;;
+        set) ply_set "$elevated" "${pos[1]:-}" ;;
+        initramfs) ply_initramfs "$elevated" ;;
+        *) die "uso: ceft-shell plymouth [--json] | set <tema> | initramfs" ;;
+    esac
+}
+
 usage() {
     cat <<EOF
 ${B}ceft-shell$N $(cat "$CEFT_DIR/VERSION") · $CEFT_DIR
@@ -1264,6 +1733,9 @@ ${B}Día a día${N}
   preset list [--json] | save <nombre> [desc] | load <nombre> | delete <nombre>   presets de apariencia
   reload                                recarga Hyprland y reinicia la barra
   doctor                                revisa config, enlaces y paquetes
+  plymouth [--json]                     temas de Plymouth, hook de mkinitcpio y quiet splash
+  plymouth set <tema>                   plymouth-set-default-theme -R <tema> (también regenera el initramfs)
+  plymouth initramfs                    agrega el hook plymouth si falta y corre mkinitcpio -P
 
 ${B}Versiones${N}
   save [mensaje]                        commit + push de tus cambios
@@ -1283,7 +1755,7 @@ EOF
 
 cmd=${1:-help}; shift || true
 case $cmd in
-    install|link|system|ai|theme|wall|idle|reload|doctor|update|upgrade|save|release|rollback|pkgs|binds|edit|preset|gamemode|brightness|migrate|snapshots|secret|files|vpn|appimage) "cmd_$cmd" "$@" ;;
+    install|link|system|ai|theme|wall|idle|reload|doctor|update|upgrade|save|release|rollback|pkgs|binds|edit|preset|gamemode|brightness|migrate|snapshots|secret|files|vpn|appimage|plymouth) "cmd_$cmd" "$@" ;;
     session-check) cmd_session_check "$@" ;;
     version|-v|--version) cat "$CEFT_DIR/VERSION" ;;
     help|-h|--help) usage ;;
