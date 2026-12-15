@@ -8,7 +8,7 @@ import qs
 import qs.desktop
 
 // Centro de control: ventana flotante centrada (1100x720) sobre un velo.
-//   qs ipc call controlcenter open | close | toggle | openTab <rapido|apariencia|barra|escritorio|interfaz|hyprland|atajos|servicios|perfil|sistema>
+//   qs ipc call controlcenter open | close | toggle | openTab <rapido|apariencia|barra|escritorio|interfaz|hyprland|atajos|servicios|perfil|arranque|sistema>
 Scope {
   id: root
 
@@ -22,11 +22,13 @@ Scope {
     { id: "shortcuts",  name: "Atajos",     icon: "keyboard",    file: "ShortcutsPage.qml" },
     { id: "services",   name: "Servicios",  icon: "cloud_sync",  file: "ServicesPage.qml" },
     { id: "profile",    name: "Perfil",     icon: "account_circle", file: "ProfilePage.qml" },
+    { id: "plymouth",   name: "Arranque",   icon: "image",       file: "PlymouthPage.qml" },
     { id: "system",     name: "Sistema",    icon: "settings",    file: "SystemPage.qml" }
   ]
   readonly property var aliases: ({
     rapido: "quick", apariencia: "appearance", barra: "bar", escritorio: "desktop", interfaz: "interface",
-    ventanas: "hyprland", windows: "hyprland", atajos: "shortcuts", servicios: "services", perfil: "profile", sistema: "system"
+    ventanas: "hyprland", windows: "hyprland", atajos: "shortcuts", servicios: "services", perfil: "profile",
+    plymouth: "plymouth", arranque: "plymouth", boot: "plymouth", sistema: "system"
   })
   readonly property int tabIndex: Math.max(0, tabs.findIndex(t => t.id === CCState.tab))
 
