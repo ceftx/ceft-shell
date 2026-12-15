@@ -1,4 +1,4 @@
 {
-  "lock_min": 10,
-  "off_min": 15
+  "lock_min": 30,
+  "off_min": 35
 }

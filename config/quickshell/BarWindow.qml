@@ -70,11 +70,10 @@ PanelWindow {
       anchors.leftMargin: -bar.slide
       anchors.rightMargin: -bar.slide
 
-      // Fondo: vidrio sutil a todo el ancho (el blur lo pide Hyprland al namespace). hug = pegada, algo más
-      // opaca y sin filo; float = la de siempre, con filo tenue hacia las ventanas; islands = sin barra.
+      // Fondo a todo el ancho solo en hug/float. grouped/spread/capsule = sin banda (píldoras sueltas).
       Rectangle {
         anchors.fill: parent
-        visible: BarConfig.showBackground && bar.barStyle !== "islands"
+        visible: BarConfig.showBackground && !BarConfig.pillStyle
         color: bar.barStyle === "hug" ? Qt.alpha(Theme.background, Math.min(1, Theme.barAlpha + 0.2)) : Theme.barBg
         Behavior on color { ColorAnimation { duration: Theme.animMed } }
         Rectangle {

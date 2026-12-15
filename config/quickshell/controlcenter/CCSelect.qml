@@ -16,13 +16,26 @@ Item {
   property int maxRows: 6
   signal picked(var v)
 
+  // Los delegates del ListView a veces no resuelven el id `s`; se elige vía esta función.
+  function choose(v) {
+    open = false
+    search.text = ""
+    picked(v)
+  }
+
   readonly property string currentLabel: {
     const it = items.find(i => i.v === value)
     return it ? it.l : (value !== undefined && value !== null && value !== "" ? String(value) : placeholder)
   }
   readonly property var shown: {
     const q = search.text.trim().toLowerCase()
-    return q === "" ? items : items.filter(i => i.l.toLowerCase().indexOf(q) >= 0)
+    if (q !== "") return items.filter(i => i.l.toLowerCase().indexOf(q) >= 0)
+    // Listas largas (p. ej. timezones): sin texto solo el valor actual, para forzar búsqueda
+    if (searchable && items.length > 40) {
+      const cur = items.filter(i => i.v === value)
+      return cur.length > 0 ? cur : items.slice(0, 1)
+    }
+    return items
   }
 
   Layout.fillWidth: true
@@ -78,7 +91,7 @@ Item {
       width: parent.width - 16
       implicitHeight: 34
       icon: "search"
-      placeholder: "Buscar"
+      placeholder: s.items.length > 40 ? "Escribí para filtrar (ej. caracas)" : "Buscar"
     }
     ListView {
       id: list
@@ -89,22 +102,30 @@ Item {
       clip: true
       model: s.shown
       boundsBehavior: Flickable.StopAtBounds
+      // Referencia estable para el delegate (evita ReferenceError de id `s` en el handler)
+      readonly property var select: s
       delegate: Rectangle {
         id: d
         required property var modelData
         width: list.width
         height: 34
         radius: 12
-        color: dma.containsMouse ? Qt.alpha(Theme.foreground, 0.10) : (d.modelData.v === s.value ? Theme.accentContainer : "transparent")
+        color: dma.containsMouse ? Qt.alpha(Theme.foreground, 0.10) : (d.modelData.v === list.select.value ? Theme.accentContainer : "transparent")
         Text {
           anchors { left: parent.left; leftMargin: 12; right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
           text: d.modelData.l
           elide: Text.ElideRight
           color: Theme.foreground
-          font.family: s.fontPreview ? d.modelData.l : Theme.fontSans
+          font.family: list.select.fontPreview ? d.modelData.l : Theme.fontSans
           font.pixelSize: 14
         }
-        MouseArea { id: dma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { s.open = false; search.text = ""; s.picked(d.modelData.v) } }
+        MouseArea {
+          id: dma
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: list.select.choose(d.modelData.v)
+        }
       }
     }
   }

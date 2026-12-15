@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import qs.dynamicisland
 
 // Un módulo de la barra: su contenido (Loader por id) dentro de un Island (que dibuja el fondo si toca).
 // REGISTRO DE MÓDULOS: para agregar uno nuevo, creá BarXxx.qml (Item con implicitWidth/implicitHeight; ancho 0 = oculto),
@@ -12,12 +13,14 @@ Island {
   required property var barWindow
   property bool stretch: false      // ocupa todo el hueco disponible (lados del centro con un solo módulo)
   property bool blankSep: false
+  property bool chromeless: false   // sin caja propia (dentro de banda capsule / centro attached)
 
   readonly property var registry: ({
     launcher:       { comp: cLauncher,   round: true },
     activeWindow:   { comp: cActive,     pad: 14, padIslands: 16, bg: false, shrink: true, extra: 6 },
     workspaces:     { comp: cWorkspaces, pad: 8 },
     clock:          { comp: cClock,      pad: 14 },
+    dynamicIsland:  { comp: cDynIsland,  pad: 4, bg: false },
     weather:        { comp: cWeather },
     resources:      { comp: cResources },
     media:          { comp: cMedia,      shrink: true },
@@ -36,11 +39,12 @@ Island {
   })
   readonly property var meta: registry[modId] ?? ({})
   readonly property bool shrink: meta.shrink === true
+  readonly property bool pills: BarConfig.pillStyle
 
   extra: meta.extra ?? 0
   round: meta.round === true
-  bg: meta.never !== true && (meta.bg !== false || islands)
-  pad: islands && meta.padIslands !== undefined ? meta.padIslands : (meta.pad ?? 12)
+  bg: meta.never !== true && (meta.bg !== false || pills)
+  pad: pills && meta.padIslands !== undefined ? meta.padIslands : (meta.pad ?? 12)
   inner: loader
 
   // Barra vertical: cada módulo recibe `vertical: true` y se apila (ancho fijo, alto = contenido)
@@ -63,6 +67,7 @@ Island {
   Component { id: cActive;     ActiveTitle { vertical: slot.vertical; barScreen: slot.barWindow.screen } }
   Component { id: cWorkspaces; Workspaces { vertical: slot.vertical; barScreen: slot.barWindow.screen } }
   Component { id: cClock;      BarClock { vertical: slot.vertical; barWindow: slot.barWindow } }
+  Component { id: cDynIsland;  DynamicIsland { vertical: slot.vertical; barWindow: slot.barWindow; bare: slot.chromeless } }
   Component { id: cWeather;    BarWeather { vertical: slot.vertical } }
   Component { id: cResources;  BarResources { vertical: slot.vertical; barWindow: slot.barWindow } }
   Component { id: cMedia;      BarMedia { vertical: slot.vertical } }

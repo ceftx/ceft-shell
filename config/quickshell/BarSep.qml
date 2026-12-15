@@ -7,8 +7,9 @@ Item {
   readonly property string kind: BarConfig.divider
   property bool auto: false     // separador automático del centro (el módulo "divider" explícito es auto: false)
   property bool blank: false    // reserva el ancho pero no dibuja (lado vacío del centro, para mantener la simetría)
-  // Con cajas (groupBackground / islands) los grupos ya se separan solos: solo un hueco de 8 px
-  readonly property bool boxed: BarConfig.style === "islands" || Theme.groupAlpha > 0
+  // Con cajas (groupBackground / píldoras) los grupos ya se separan solos: solo un hueco de 8 px
+  // Caller: BarSlot ~sep/divider. Schema: BarConfig.pillStyle. Plan: Isla pegada layouts Impasto.
+  readonly property bool boxed: BarConfig.pillStyle || Theme.groupAlpha > 0
   readonly property bool marks: !blank && !(auto && boxed)
   // Ancho total: con "dots" es el de la barra de siempre (64 px de hueco entre grupos del centro)
   implicitWidth: vertical ? 24 : auto && boxed ? 8 : kind === "dots" ? 64 : kind === "line" ? 28 : 32

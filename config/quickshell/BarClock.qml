@@ -3,8 +3,9 @@ import qs.desktop
 import QtQuick
 
 // Módulo "clock": [clima] [fecha · hora]. Formatos y 24 h/segundos desde ui.json; clima y fecha según bar.json clock.
+// Zona: ui.json clockTimezone ("" = sistema). clockDual + zona → local · remota (solo barra horizontal).
 // Click: calendario · click derecho: alternar el formato corto con "18 de noviembre".
-// Barra vertical: clima (ícono + °), HH arriba y mm abajo, y la fecha corta (día / mes) apiladas.
+// Barra vertical: clima, HH/mm (zona principal), fecha corta; el dual no aplica (poco espacio).
 Item {
   id: root
   required property var barWindow
@@ -12,7 +13,14 @@ Item {
   implicitWidth: vertical ? vCol.implicitWidth : hRow.implicitWidth
   implicitHeight: vertical ? vCol.implicitHeight : Theme.barH - 12
 
-  SystemClock { id: vClock; precision: Theme.clockSeconds ? SystemClock.Seconds : SystemClock.Minutes }
+  // Dual: local + zona. Solo override: zona. Sin zona: local.
+  readonly property bool hasTz: Theme.clockTimezone !== ""
+  readonly property bool showDual: !vertical && Theme.clockDual && hasTz
+  readonly property string primaryTz: showDual ? "" : Theme.clockTimezone
+  readonly property string secondaryTz: showDual ? Theme.clockTimezone : ""
+
+  TzClock { id: primary; timezone: root.primaryTz; dateFormat: clock.alt ? "d 'de' MMMM" : Theme.dateFormat }
+  TzClock { id: secondary; timezone: root.secondaryTz; visible: root.showDual }
 
   Column {
     id: vCol
@@ -38,7 +46,7 @@ Item {
         anchors { top: parent.top; horizontalCenter: parent.horizontalCenter }
         spacing: -2
         Repeater {
-          model: [Qt.formatDateTime(vClock.date, Theme.clock24h ? "HH" : "h"), Qt.formatDateTime(vClock.date, "mm")]
+          model: [primary.hh, primary.mm]
           Text {
             required property string modelData
             anchors.horizontalCenter: parent.horizontalCenter
@@ -55,7 +63,7 @@ Item {
         anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
         spacing: -2
         Repeater {
-          model: [Theme.formatDate(vClock.date, "d"), Theme.formatDate(vClock.date, "MMM").replace(".", "")]
+          model: [Theme.formatDate(primary.wallDate, "d"), Theme.formatDate(primary.wallDate, "MMM").replace(".", "")]
           Text {
             required property string modelData
             anchors.horizontalCenter: parent.horizontalCenter
@@ -81,59 +89,78 @@ Item {
     anchors.centerIn: parent
     spacing: 12
 
-  Weather { visible: BarConfig.clockShowWeather && DeskWeather.ready; anchors.verticalCenter: parent.verticalCenter }
+    Weather { visible: BarConfig.clockShowWeather && DeskWeather.ready; anchors.verticalCenter: parent.verticalCenter }
 
-  Item {
-    id: clock
-    property bool alt: false
-    readonly property bool lit: PopupState.current === "calendar"
-    anchors.verticalCenter: parent.verticalCenter
-    implicitWidth: clockText.implicitWidth
-    implicitHeight: Theme.barH - 12
-    width: implicitWidth; height: implicitHeight
-    SystemClock { id: sysClock; precision: Theme.clockSeconds ? SystemClock.Seconds : SystemClock.Minutes }
+    Item {
+      id: clock
+      property bool alt: false
+      readonly property bool lit: PopupState.current === "calendar"
+      anchors.verticalCenter: parent.verticalCenter
+      implicitWidth: clockText.implicitWidth
+      implicitHeight: Theme.barH - 12
+      width: implicitWidth; height: implicitHeight
 
-    Rectangle {
-      anchors.centerIn: parent
-      width: parent.width + 20; height: parent.height - 4; radius: height / 2
-      color: clock.lit ? Theme.accentContainer : clockArea.containsMouse ? Theme.hover : "transparent"
-      Behavior on color { ColorAnimation { duration: Theme.animFast } }
-    }
-    Row {
-      id: clockText
-      anchors.centerIn: parent
-      spacing: 6
-      Text {
-        visible: BarConfig.clockShowDate
-        anchors.baseline: timeText.baseline
-        text: Theme.formatDate(sysClock.date, clock.alt ? "d 'de' MMMM" : Theme.dateFormat)
-        color: Theme.barText
-        font.family: Theme.fontSans; font.pixelSize: Theme.fontBase; font.weight: Font.Medium
-      }
-      Text {
-        visible: BarConfig.clockShowDate
-        anchors.baseline: timeText.baseline
-        text: "·"; color: Theme.barText
-        font.family: Theme.fontSans; font.pixelSize: Theme.fontBase
-      }
-      Text {
-        id: timeText
-        text: Qt.formatDateTime(sysClock.date, Theme.timeFormat)
-        color: clock.lit ? Theme.accent : Theme.foreground
-        font.family: Theme.font; font.pixelSize: Theme.fontBase + 1; font.bold: true
+      Rectangle {
+        anchors.centerIn: parent
+        width: parent.width + 20; height: parent.height - 4; radius: height / 2
+        color: clock.lit ? Theme.accentContainer : clockArea.containsMouse ? Theme.hover : "transparent"
         Behavior on color { ColorAnimation { duration: Theme.animFast } }
       }
+      Row {
+        id: clockText
+        anchors.centerIn: parent
+        spacing: 6
+        Text {
+          visible: BarConfig.clockShowDate
+          anchors.baseline: timeText.baseline
+          text: primary.dateText
+          color: Theme.barText
+          font.family: Theme.fontSans; font.pixelSize: Theme.fontBase; font.weight: Font.Medium
+        }
+        Text {
+          visible: BarConfig.clockShowDate
+          anchors.baseline: timeText.baseline
+          text: "·"; color: Theme.barText
+          font.family: Theme.fontSans; font.pixelSize: Theme.fontBase
+        }
+        Text {
+          id: timeText
+          text: primary.timeText
+          color: clock.lit ? Theme.accent : Theme.foreground
+          font.family: Theme.font; font.pixelSize: Theme.fontBase + 1; font.bold: true
+          Behavior on color { ColorAnimation { duration: Theme.animFast } }
+        }
+        // Doble reloj: segunda hora + etiqueta corta de la zona
+        Text {
+          visible: root.showDual
+          anchors.baseline: timeText.baseline
+          text: "·"; color: Theme.barText
+          font.family: Theme.fontSans; font.pixelSize: Theme.fontBase
+        }
+        Text {
+          visible: root.showDual
+          anchors.baseline: timeText.baseline
+          text: secondary.timeText
+          color: Theme.barText
+          font.family: Theme.font; font.pixelSize: Theme.fontBase + 1; font.weight: Font.DemiBold
+        }
+        Text {
+          visible: root.showDual
+          anchors.baseline: timeText.baseline
+          text: secondary.shortLabel
+          color: Theme.dim
+          font.family: Theme.fontSans; font.pixelSize: Theme.fontSmall; font.weight: Font.Medium
+        }
+      }
+      MouseArea {
+        id: clockArea
+        anchors.fill: parent; anchors.margins: -4
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: mouse => { if (mouse.button === Qt.RightButton) clock.alt = !clock.alt; else PopupState.toggle("calendar") }
+      }
     }
-    MouseArea {
-      id: clockArea
-      anchors.fill: parent; anchors.margins: -4
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      acceptedButtons: Qt.LeftButton | Qt.RightButton
-      onClicked: mouse => { if (mouse.button === Qt.RightButton) clock.alt = !clock.alt; else PopupState.toggle("calendar") }
-    }
-  }
-
   }
 
   CalendarPopup { barWindow: root.barWindow; anchorItem: root.vertical ? vclock : clock }

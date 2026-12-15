@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "edge": "bottom",
+  "autohide": true,
+  "showRunning": true,
+  "launcher": true,
+  "pinned": []
+}

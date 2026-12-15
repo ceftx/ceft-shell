@@ -1,0 +1,721 @@
+#!/usr/bin/env python3
+"""Estado y cambios acotados de UFW, WireGuard y Tailscale.
+
+Lo instala `ceft-shell net setup` en /usr/local/bin/ceft-net (root, 755).
+El sudoers deja correr solo este programa, sin contraseña. No hay shell:
+cada verbo valida sus argumentos y ejecuta una lista fija de comandos.
+Nunca imprime claves privadas ni preshared keys.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+IFACE_RE = re.compile(r"^[A-Za-z0-9_=+.\-]{1,15}$")
+COMMENT_RE = re.compile(r"[A-Za-z0-9 _./:-]{1,48}")
+EXIT_RE = re.compile(r"[A-Za-z0-9._:-]{1,253}")
+WG_DIR = pathlib.Path("/etc/wireguard")
+
+
+def die(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def need_root():
+    if os.geteuid() != 0:
+        die("hace falta root (ceft-shell net setup)")
+
+
+def _text(v):
+    if v is None:
+        return ""
+    if isinstance(v, bytes):
+        return v.decode("utf-8", "replace")
+    return str(v)
+
+
+def run(args, timeout=8):
+    try:
+        p = subprocess.run(args, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, "", "no está instalado"
+    except subprocess.TimeoutExpired as e:
+        return 124, _text(e.stdout), _text(e.stderr) or "tiempo agotado"
+    return p.returncode, _text(p.stdout), _text(p.stderr)
+
+
+def run_check(args, timeout=20):
+    code, out, err = run(args, timeout=timeout)
+    text = (out + ("\n" + err if err else "")).strip()
+    if text:
+        print(text)
+    if code != 0:
+        sys.exit(code or 1)
+
+
+def svc_active(unit):
+    code, out, _ = run(["systemctl", "is-active", unit], timeout=5)
+    return code == 0 and out.strip() == "active"
+
+
+def short_key(k):
+    if not k or k == "(none)":
+        return ""
+    if len(k) <= 16:
+        return k
+    return k[:6] + "…" + k[-4:]
+
+
+def iface_bytes(name):
+    base = pathlib.Path("/sys/class/net") / name / "statistics"
+
+    def rd(fn):
+        try:
+            return int((base / fn).read_text())
+        except (OSError, ValueError):
+            return 0
+
+    return rd("rx_bytes"), rd("tx_bytes")
+
+
+def iface_up(name):
+    p = pathlib.Path("/sys/class/net") / name
+    try:
+        if (p / "carrier").read_text().strip() == "1":
+            return True
+    except OSError:
+        pass
+    try:
+        return (p / "operstate").read_text().strip() == "up"
+    except OSError:
+        return False
+
+
+def iface_addrs(name):
+    if not IFACE_RE.fullmatch(name):
+        return []
+    code, out, _ = run(["ip", "-j", "addr", "show", "dev", name], timeout=3)
+    if code != 0 or not out.strip():
+        return []
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    addrs = []
+    for link in data:
+        for a in link.get("addr_info") or []:
+            local = a.get("local")
+            if not local:
+                continue
+            pref = a.get("prefixlen")
+            addrs.append(f"{local}/{pref}" if pref is not None else local)
+    return addrs
+
+
+def sys_tunnels():
+    net = pathlib.Path("/sys/class/net")
+    found = []
+    if not net.is_dir():
+        return found
+    for p in sorted(net.iterdir()):
+        name = p.name
+        if name.startswith("wg"):
+            kind = "wireguard"
+        elif name.startswith("tailscale"):
+            kind = "tailscale"
+        else:
+            continue
+        if not IFACE_RE.fullmatch(name):
+            continue
+        rx, tx = iface_bytes(name)
+        found.append({"name": name, "kind": kind, "up": iface_up(name), "rx": rx, "tx": tx})
+    return found
+
+
+def parse_ufw(text):
+    active = bool(re.search(r"^Status:\s*active\b", text, re.M))
+    logging = ""
+    m = re.search(r"^Logging:\s*(\S+)(?:\s*\(([^)]+)\))?", text, re.M)
+    if m:
+        state, level = m.group(1).lower(), (m.group(2) or "").lower()
+        if state == "off":
+            logging = "off"
+        elif level:
+            logging = level
+        else:
+            logging = "low"
+    defaults = {"incoming": "", "outgoing": "", "routed": ""}
+    dm = re.search(r"^Default:\s*(.+)$", text, re.M)
+    if dm:
+        for policy, direction in re.findall(r"(allow|deny|reject|disabled)\s*\((incoming|outgoing|routed)\)", dm.group(1), re.I):
+            defaults[direction.lower()] = policy.lower()
+    rules = []
+    for line in text.splitlines():
+        m = re.match(r"^\[\s*(\d+)\]\s+(.*)$", line.strip())
+        if not m:
+            continue
+        num, rest = int(m.group(1)), m.group(2)
+        comment = ""
+        if " #" in rest:
+            rest, comment = rest.split(" #", 1)
+            comment = comment.strip()
+        cm = re.search(r"\s+(ALLOW|DENY|REJECT|LIMIT)\s+(IN|OUT|FWD)\s+", rest)
+        if not cm:
+            continue
+        to = rest[:cm.start()].strip()
+        frm = rest[cm.end():].strip()
+        rules.append({
+            "n": num,
+            "to": to,
+            "action": cm.group(1),
+            "dir": cm.group(2),
+            "from": frm,
+            "comment": comment,
+            "v6": "(v6)" in to or "(v6)" in frm,
+        })
+        if len(rules) >= 100:
+            break
+    return {
+        "active": active,
+        "logging": logging,
+        "defaultIn": defaults["incoming"],
+        "defaultOut": defaults["outgoing"],
+        "defaultRouted": defaults["routed"],
+        "rules": rules,
+    }
+
+
+def ufw_counters():
+    packets = 0
+    nbytes = 0
+    any_ok = False
+    for chain in ("ufw-user-input", "ufw-user-output", "ufw-user-forward"):
+        code, out, _ = run(["iptables", "-L", chain, "-v", "-n", "-x"], timeout=5)
+        if code != 0:
+            continue
+        any_ok = True
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+                packets += int(parts[0])
+                nbytes += int(parts[1])
+    if not any_ok:
+        return None
+    return {"packets": packets, "bytes": nbytes}
+
+
+def collect_ufw(root):
+    installed = shutil.which("ufw") is not None
+    base = {
+        "installed": installed,
+        "readable": False,
+        "active": svc_active("ufw") if installed else False,
+        "logging": "",
+        "defaultIn": "",
+        "defaultOut": "",
+        "defaultRouted": "",
+        "rules": [],
+        "counters": None,
+    }
+    if not installed or not root:
+        return base
+    code, out, err = run(["ufw", "status", "verbose", "numbered"], timeout=8)
+    if code != 0:
+        msg = (err or out).strip().splitlines()
+        base["error"] = msg[-1][:240] if msg else "ufw status falló"
+        return base
+    base.update(parse_ufw(out))
+    base["readable"] = True
+    base["counters"] = ufw_counters()
+    return base
+
+
+def parse_wg_dump(text):
+    """Devuelve ifaces con la clave pública completa (solo en memoria) y nunca la privada."""
+    ifaces = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split("\t")
+        if len(fields) < 5:
+            continue
+        name = fields[0]
+        if not IFACE_RE.fullmatch(name):
+            continue
+        slot = ifaces.setdefault(name, {"pub": "", "port": None, "peers": []})
+        if len(fields) == 5:
+            # fields[1] es la clave privada: no se guarda
+            pub = fields[2]
+            slot["pub"] = "" if pub in ("", "(none)") else pub
+            slot["port"] = int(fields[3]) if fields[3].isdigit() else None
+        elif len(fields) >= 9:
+            # fields[2] es la preshared key: solo queda el booleano
+            try:
+                hs = int(fields[5])
+            except ValueError:
+                hs = 0
+            try:
+                rx, tx = int(fields[6]), int(fields[7])
+            except ValueError:
+                rx = tx = 0
+            slot["peers"].append({
+                "pub": "" if fields[1] in ("", "(none)") else fields[1],
+                "psk": fields[2] not in ("", "(none)"),
+                "endpoint": "" if fields[3] in ("", "(none)") else fields[3],
+                "allowed": [] if fields[4] in ("", "(none)") else [a for a in fields[4].split(",") if a],
+                "handshake": hs,
+                "rx": rx,
+                "tx": tx,
+                "keepalive": int(fields[8]) if fields[8].isdigit() else 0,
+            })
+    return ifaces
+
+
+def parse_wg_conf(path):
+    iface = {"addrs": [], "port": None}
+    peers = []
+    section = ""
+    pending = ""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return iface, peers
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#") or stripped.startswith(";"):
+            pending = stripped.lstrip("#;").strip()
+            continue
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].strip().lower()
+            if section == "peer":
+                peers.append({"name": pending, "pub": "", "allowed": [], "endpoint": ""})
+            pending = ""
+            continue
+        if "=" not in stripped:
+            continue
+        key, val = [x.strip() for x in stripped.split("=", 1)]
+        lk = key.lower().replace(" ", "")
+        if lk in ("privatekey", "presharedkey"):
+            continue
+        if section == "interface":
+            if lk == "address":
+                iface["addrs"].extend([a.strip() for a in val.split(",") if a.strip()])
+            elif lk == "listenport" and val.isdigit():
+                iface["port"] = int(val)
+        elif section == "peer" and peers:
+            cur = peers[-1]
+            if lk == "publickey":
+                cur["pub"] = val
+            elif lk == "allowedips":
+                cur["allowed"] = [a.strip() for a in val.split(",") if a.strip()]
+            elif lk == "endpoint":
+                cur["endpoint"] = val
+    return iface, peers
+
+
+def conf_names():
+    if not WG_DIR.is_dir():
+        return []
+    names = []
+    try:
+        paths = sorted(WG_DIR.glob("*.conf"))
+    except OSError:
+        return []
+    for p in paths:
+        name = p.name[:-5]
+        if IFACE_RE.fullmatch(name):
+            names.append(name)
+    return names
+
+
+def collect_wg(root):
+    installed = shutil.which("wg") is not None and shutil.which("wg-quick") is not None
+    live = {}
+    if installed and root:
+        code, out, _ = run(["wg", "show", "all", "dump"], timeout=5)
+        if code == 0:
+            live = parse_wg_dump(out)
+    tunnels = {t["name"]: t for t in sys_tunnels() if t["kind"] == "wireguard"}
+    names = []
+    for name in list(conf_names()) + list(live) + list(tunnels):
+        if name not in names:
+            names.append(name)
+    ifaces = []
+    now = time.time()
+    for name in names:
+        if not IFACE_RE.fullmatch(name):
+            continue
+        conf_path = WG_DIR / f"{name}.conf"
+        conf_iface, conf_peers = parse_wg_conf(conf_path) if conf_path.is_file() else ({"addrs": [], "port": None}, [])
+        by_pub = {p["pub"]: p for p in conf_peers if p.get("pub")}
+        dumped = live.get(name) or {"pub": "", "port": None, "peers": []}
+        tun = tunnels.get(name)
+        peers = []
+        seen = set()
+        for p in dumped["peers"]:
+            meta = by_pub.get(p["pub"]) or {}
+            seen.add(p["pub"])
+            hs = p["handshake"]
+            peers.append({
+                "name": meta.get("name") or "",
+                "pub": short_key(p["pub"]),
+                "psk": p["psk"],
+                "endpoint": p["endpoint"] or meta.get("endpoint") or "",
+                "allowed": p["allowed"] or meta.get("allowed") or [],
+                "handshakeAge": max(0, int(now - hs)) if hs else None,
+                "rx": p["rx"],
+                "tx": p["tx"],
+                "keepalive": p["keepalive"],
+            })
+        for p in conf_peers:
+            if p.get("pub") and p["pub"] in seen:
+                continue
+            peers.append({
+                "name": p.get("name") or "",
+                "pub": short_key(p.get("pub") or ""),
+                "psk": False,
+                "endpoint": p.get("endpoint") or "",
+                "allowed": p.get("allowed") or [],
+                "handshakeAge": None,
+                "rx": 0,
+                "tx": 0,
+                "keepalive": 0,
+            })
+        rx, tx = iface_bytes(name) if tun or (pathlib.Path("/sys/class/net") / name).exists() else (0, 0)
+        addrs = iface_addrs(name) if (tun and tun["up"]) else []
+        ifaces.append({
+            "name": name,
+            "up": bool(tun and tun["up"]) or name in live,
+            "conf": conf_path.is_file(),
+            "port": dumped["port"] if dumped["port"] is not None else conf_iface.get("port"),
+            "pub": short_key(dumped["pub"]),
+            "addrs": addrs or conf_iface.get("addrs") or [],
+            "rx": rx,
+            "tx": tx,
+            "peers": peers[:50],
+        })
+    return {"installed": installed, "ifaces": ifaces}
+
+
+def _age_rfc3339(value):
+    if not value or not isinstance(value, str) or value.startswith("0001"):
+        return None
+    raw = value.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max(0, int(time.time() - dt.timestamp()))
+
+
+def ts_prefs():
+    code, out, _ = run(["tailscale", "debug", "prefs"], timeout=5)
+    if code != 0:
+        return {}
+    i, j = out.find("{"), out.rfind("}")
+    if i < 0 or j < i:
+        return {}
+    try:
+        data = json.loads(out[i:j + 1])
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _as_bool(v):
+    if isinstance(v, bool):
+        return v
+    return None
+
+
+def collect_ts(_root):
+    installed = shutil.which("tailscale") is not None
+    base = {
+        "installed": installed,
+        "service": svc_active("tailscaled") if installed else False,
+        "backend": "",
+        "online": False,
+        "hostname": "",
+        "dns": "",
+        "ips": [],
+        "ssh": None,
+        "acceptRoutes": None,
+        "exitNode": "",
+        "health": [],
+        "peers": [],
+        "rx": 0,
+        "tx": 0,
+        "detail": "",
+    }
+    if not installed:
+        return base
+    code, out, err = run(["tailscale", "status", "--json"], timeout=8)
+    if code != 0 or not out.strip():
+        msg = (err or out).strip().splitlines()
+        if not base["service"]:
+            base["backend"] = "Stopped"
+            base["detail"] = "tailscaled no está activo"
+        else:
+            base["detail"] = (msg[-1] if msg else "sin respuesta de tailscale")[:240]
+        return base
+    try:
+        st = json.loads(out)
+    except json.JSONDecodeError:
+        base["detail"] = "tailscale status no devolvió JSON"
+        return base
+    self_node = st.get("Self") or {}
+    base["backend"] = st.get("BackendState") or ""
+    base["online"] = base["backend"] == "Running"
+    base["hostname"] = self_node.get("HostName") or ""
+    base["dns"] = (self_node.get("DNSName") or "").rstrip(".")
+    base["ips"] = [ip for ip in (self_node.get("TailscaleIPs") or []) if isinstance(ip, str)]
+    base["rx"] = int(self_node.get("RxBytes") or 0)
+    base["tx"] = int(self_node.get("TxBytes") or 0)
+    health = st.get("Health") or []
+    if isinstance(health, list):
+        base["health"] = [str(h)[:180] for h in health[:4] if h]
+    prefs = ts_prefs()
+    base["ssh"] = _as_bool(prefs.get("RunSSH")) if "RunSSH" in prefs else None
+    base["acceptRoutes"] = _as_bool(prefs.get("RouteAll")) if "RouteAll" in prefs else None
+    exit_ip = prefs.get("ExitNodeIP") if isinstance(prefs.get("ExitNodeIP"), str) else ""
+    if not exit_ip:
+        ens = st.get("ExitNodeStatus") or {}
+        ips = ens.get("TailscaleIPs") or []
+        if ips and isinstance(ips[0], str):
+            exit_ip = ips[0]
+    base["exitNode"] = exit_ip
+    raw_peers = st.get("Peer") or st.get("Peers") or {}
+    if isinstance(raw_peers, dict):
+        peer_iter = list(raw_peers.values())
+    elif isinstance(raw_peers, list):
+        peer_iter = raw_peers
+    else:
+        peer_iter = []
+    peers = []
+    for p in peer_iter:
+        if not isinstance(p, dict):
+            continue
+        ips = [ip for ip in (p.get("TailscaleIPs") or []) if isinstance(ip, str)]
+        cur = p.get("CurAddr") or ""
+        relay = p.get("Relay") or ""
+        host = p.get("HostName") or ""
+        dns = (p.get("DNSName") or "").rstrip(".")
+        peers.append({
+            "name": host or dns or "peer",
+            "dns": dns,
+            "ip": ips[0] if ips else "",
+            "os": p.get("OS") or "",
+            "online": bool(p.get("Online")),
+            "exitOffer": bool(p.get("ExitNodeOption")),
+            "direct": bool(cur),
+            "relay": "" if cur else relay,
+            "rx": int(p.get("RxBytes") or 0),
+            "tx": int(p.get("TxBytes") or 0),
+            "lastSeen": _age_rfc3339(p.get("LastSeen")),
+        })
+    peers.sort(key=lambda p: (not p["online"], p["name"].lower()))
+    base["peers"] = peers[:80]
+    if not base["detail"] and base["backend"] == "NeedsLogin":
+        base["detail"] = "Falta iniciar sesión"
+    return base
+
+
+def collect():
+    root = os.geteuid() == 0
+    out = {"v": 1, "root": root, "errors": []}
+    for key, fn in (("ufw", collect_ufw), ("wg", collect_wg), ("ts", collect_ts)):
+        try:
+            out[key] = fn(root)
+        except Exception as e:
+            out["errors"].append(f"{key}: {e}")
+            out[key] = None
+    try:
+        out["perf"] = sys_tunnels()
+    except Exception as e:
+        out["errors"].append(f"perf: {e}")
+        out["perf"] = []
+    return out
+
+
+def check_port(port):
+    if not isinstance(port, int) or port < 1 or port > 65535:
+        die("puerto inválido")
+
+
+def check_comment(comment):
+    if comment and not COMMENT_RE.fullmatch(comment):
+        die("comentario inválido")
+
+
+def check_iface(name, need_conf):
+    if not name or not IFACE_RE.fullmatch(name):
+        die("interfaz inválida")
+    conf = WG_DIR / f"{name}.conf"
+    live = pathlib.Path("/sys/class/net") / name
+    if need_conf and not conf.is_file():
+        die(f"no existe /etc/wireguard/{name}.conf")
+    if not conf.is_file() and not live.exists():
+        die("interfaz desconocida")
+    return name
+
+
+def cmd_ts_up():
+    need_root()
+    try:
+        p = subprocess.run(["tailscale", "up"], capture_output=True, timeout=18)
+    except subprocess.TimeoutExpired as e:
+        text = (_text(e.stdout) + "\n" + _text(e.stderr)).strip()
+        print(text or "tailscale up sigue en curso")
+        if "http" in text:
+            return
+        sys.exit(1)
+    text = (_text(p.stdout) + "\n" + _text(p.stderr)).strip()
+    if text:
+        print(text)
+    if p.returncode != 0:
+        sys.exit(p.returncode or 1)
+
+
+def dispatch(argv):
+    if not argv:
+        die("uso: ceft-net status | ufw … | wg … | ts …")
+    cmd = argv[0]
+    if cmd == "self-test":
+        self_test()
+        return
+    if cmd == "status":
+        if len(argv) != 1:
+            die("uso: ceft-net status")
+        json.dump(collect(), sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return
+    if cmd == "ufw":
+        ufw_cmd(argv[1:])
+        return
+    if cmd == "wg":
+        wg_cmd(argv[1:])
+        return
+    if cmd == "ts":
+        ts_cmd(argv[1:])
+        return
+    die("comando desconocido")
+
+
+def ufw_cmd(argv):
+    need_root()
+    if not argv:
+        die("uso: ceft-net ufw on|off|logging|policy|allow|deny|delete")
+    sub = argv[0]
+    if sub == "on" and len(argv) == 1:
+        run_check(["ufw", "--force", "enable"])
+    elif sub == "off" and len(argv) == 1:
+        run_check(["ufw", "disable"])
+    elif sub == "logging" and len(argv) == 2 and argv[1] in ("off", "on", "low", "medium", "high", "full"):
+        run_check(["ufw", "logging", argv[1]])
+    elif sub == "policy" and len(argv) == 3 and argv[1] in ("incoming", "outgoing", "routed") and argv[2] in ("allow", "deny", "reject"):
+        run_check(["ufw", "default", argv[2], argv[1]])
+    elif sub in ("allow", "deny") and len(argv) in (3, 4):
+        if not argv[1].isdigit():
+            die("puerto inválido")
+        port = int(argv[1])
+        check_port(port)
+        if argv[2] not in ("tcp", "udp"):
+            die("protocolo inválido")
+        comment = argv[3] if len(argv) == 4 else ""
+        check_comment(comment)
+        args = ["ufw", sub, f"{port}/{argv[2]}"]
+        if comment:
+            args += ["comment", comment]
+        run_check(args)
+    elif sub == "delete" and len(argv) == 2 and argv[1].isdigit():
+        n = int(argv[1])
+        if n < 1 or n > 9999:
+            die("número de regla inválido")
+        run_check(["ufw", "--force", "delete", str(n)])
+    else:
+        die("uso: ceft-net ufw on|off|logging <nivel>|policy <dir> <política>|allow|deny <puerto> <tcp|udp> [comentario]|delete <n>")
+
+
+def wg_cmd(argv):
+    need_root()
+    if len(argv) != 2 or argv[0] not in ("up", "down"):
+        die("uso: ceft-net wg up|down <interfaz>")
+    name = check_iface(argv[1], need_conf=(argv[0] == "up"))
+    run_check(["wg-quick", argv[0], name], timeout=30)
+
+
+def ts_cmd(argv):
+    need_root()
+    if not argv:
+        die("uso: ceft-net ts up|down|routes|ssh|service|exit")
+    sub = argv[0]
+    if sub == "up" and len(argv) == 1:
+        cmd_ts_up()
+    elif sub == "down" and len(argv) == 1:
+        run_check(["tailscale", "down"], timeout=15)
+    elif sub in ("routes", "ssh", "service") and len(argv) == 2 and argv[1] in ("on", "off"):
+        on = argv[1] == "on"
+        if sub == "service":
+            args = ["systemctl", "enable" if on else "disable", "--now", "tailscaled"]
+            run_check(args, timeout=30)
+        elif sub == "routes":
+            run_check(["tailscale", "set", "--accept-routes=" + ("true" if on else "false")])
+        else:
+            run_check(["tailscale", "set", "--ssh=" + ("true" if on else "false")])
+    elif sub == "exit" and len(argv) == 2:
+        node = argv[1]
+        if node == "off":
+            run_check(["tailscale", "set", "--exit-node="])
+        elif EXIT_RE.fullmatch(node):
+            run_check(["tailscale", "set", "--exit-node=" + node])
+        else:
+            die("nodo de salida inválido")
+    else:
+        die("uso: ceft-net ts up|down|routes on|off|ssh on|off|service on|off|exit <nodo|off>")
+
+
+def self_test():
+    sample = """Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+
+[ 1] 22/tcp                     ALLOW IN    Anywhere
+[ 2] 80/tcp                     ALLOW IN    Anywhere                   # web
+[ 3] Anywhere                   DENY OUT    192.168.0.1 53/udp
+"""
+    parsed = parse_ufw(sample)
+    assert parsed["active"] is True
+    assert parsed["logging"] == "low"
+    assert parsed["defaultIn"] == "deny" and parsed["defaultOut"] == "allow"
+    assert parsed["rules"][1]["comment"] == "web"
+    assert parsed["rules"][2]["action"] == "DENY" and parsed["rules"][2]["from"].startswith("192.168.0.1")
+    dump = (
+        "wg0\tSECRETPRIV\tPUBKEY1234567890abcd\t51820\toff\n"
+        "wg0\tPEERPUB1234567890abcd\t(none)\t1.2.3.4:51820\t10.0.0.2/32\t0\t10\t20\toff\n"
+    )
+    wg = parse_wg_dump(dump)
+    blob = json.dumps(wg)
+    assert "SECRETPRIV" not in blob
+    assert wg["wg0"]["port"] == 51820
+    assert wg["wg0"]["peers"][0]["rx"] == 10
+    assert short_key("PUBKEY1234567890abcd") == "PUBKEY…abcd"
+    assert COMMENT_RE.fullmatch("oficina")
+    assert not COMMENT_RE.fullmatch("a;rm")
+    print("ok")
+
+
+if __name__ == "__main__":
+    try:
+        dispatch(sys.argv[1:])
+    except BrokenPipeError:
+        sys.exit(0)

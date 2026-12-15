@@ -1,8 +1,10 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Quickshell.Services.Notifications
 import QtQuick
+import qs.dynamicisland
 
 // Servidor de notificaciones (org.freedesktop.Notifications) en Quickshell: reemplaza a dunst.
 //   list     historial (el más nuevo primero, máx. 200): { id, appName, appIcon, image, summary, body, time, urgency, actions[], read, live }
@@ -64,7 +66,8 @@ Singleton {
   function toEntry(n, id) {
     const u = n.urgency === NotificationUrgency.Critical ? "critical" : n.urgency === NotificationUrgency.Low ? "low" : "normal"
     return {
-      id: id, sid: n.id, appName: n.appName || n.desktopEntry || "Sistema", appIcon: n.appIcon || "", image: n.image || "",
+      id: id, sid: n.id, appName: n.appName || n.desktopEntry || "Sistema",
+      desktopEntry: n.desktopEntry || "", appIcon: n.appIcon || "", image: n.image || "",
       summary: n.summary || "", body: n.body || "", time: Date.now(), urgency: u,
       expire: n.expireTimeout > 0 ? n.expireTimeout : 0,
       actions: n.actions.filter(a => a.identifier !== "").map(a => ({ id: a.identifier, text: a.text })),
@@ -96,7 +99,11 @@ Singleton {
     while (l.length > maxHistory) { const old = l.pop(); forget(old.id, true) }
     list = l
     n.closed.connect(() => root.onServerClosed(id, n))
-    if (!n.lastGeneration && (!dnd || e.urgency === "critical")) { hidePopup(id); showPopup(id) }
+    if (!n.lastGeneration && (!dnd || e.urgency === "critical")) {
+      // Isla dinámica: flash breve; las críticas también van al popup de esquina
+      const captured = IslandState.flashNotif(e.appName, e.summary, String(e.body ?? "").slice(0, 100), e.id)
+      if (!captured || e.urgency === "critical") { hidePopup(id); showPopup(id) }
+    }
     save()
   }
 
@@ -130,6 +137,34 @@ Singleton {
     save()
   }
   function markRead(id) { const e = byId(id); if (e && !e.read) mutate(id, x => { x.read = true }) }
+  function appKey(s) {
+    return String(s || "").toLowerCase().replace(/\.desktop$/, "").replace(/[^a-z0-9]/g, "")
+  }
+  function sameApp(key, cls) {
+    const a = appKey(key), b = appKey(cls)
+    if (a.length < 3 || b.length < 3) return false
+    return a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0
+  }
+  // Click en una notificación: ir al entorno donde está esa app.
+  function focusEntry(e) {
+    if (!e) return false
+    const keys = [e.desktopEntry, e.appName].filter(Boolean)
+    for (const t of Hyprland.toplevels.values) {
+      const o = t.lastIpcObject
+      if (!o || o.mapped === false) continue
+      const ws = o.workspace
+      const id = typeof ws === "number" ? ws : Number(ws && ws.id) || -1
+      if (id <= 0) continue
+      const cls = o.class || o.initialClass || ""
+      if (!keys.some(k => sameApp(k, cls))) continue
+      if (id > 0) Hyprland.dispatch(`hl.dsp.focus({ workspace = ${id} })`)
+      Hyprland.dispatch(`hl.dsp.focus({ window = "address:${o.address}" })`)
+      return true
+    }
+    return false
+  }
+  function focusById(id) { return focusEntry(byId(id)) }
+
   function invoke(id, actionId) {
     const n = liveById[id]
     if (n) {

@@ -50,12 +50,14 @@ playerctl
 # wallpaper y colores dinámicos
 awww
 matugen
-# bluetooth y red (la barra gestiona VPN OpenVPN/WireGuard y el killswitch)
+# bluetooth y red (barra: VPN; centro de control, página Red: UFW, WireGuard, Tailscale)
 bluez
 bluez-utils
 network-manager-applet
 networkmanager-openvpn
 openvpn
-wireguard-tools
+wireguard-tools     # wg y wg-quick
+openresolv          # DNS= de los .conf de WireGuard
 iptables
+tailscale           # tailscaled; se enciende desde la página Red
 python-psutil

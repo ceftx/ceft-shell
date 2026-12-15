@@ -26,10 +26,20 @@ Rectangle {
   scale: ma.pressed ? 0.97 : 1
   Behavior on scale { NumberAnimation { duration: 90 } }
 
-  MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: c.clicked() }
+  // Detrás del Row: si cubre los botones, se come ‹ › ×; preventStealing evita que el Flickable robe el gesto
+  MouseArea {
+    id: ma
+    anchors.fill: parent
+    z: 0
+    hoverEnabled: true
+    cursorShape: Qt.PointingHandCursor
+    preventStealing: true
+    onClicked: c.clicked()
+  }
 
   Row {
     id: row
+    z: 1
     anchors.centerIn: parent
     spacing: 6
 
@@ -40,7 +50,14 @@ Rectangle {
       opacity: c.canLeft ? 1 : 0.3
       color: lma.containsMouse && c.canLeft ? Qt.alpha(Theme.accent, 0.35) : "transparent"
       Icon { anchors.centerIn: parent; name: "chevron_left"; font.pixelSize: 18; color: Theme.accent }
-      MouseArea { id: lma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (c.canLeft) c.moved(-1) }
+      MouseArea {
+        id: lma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        preventStealing: true
+        onClicked: mouse => { mouse.accepted = true; if (c.canLeft) c.moved(-1) }
+      }
     }
     Icon {
       visible: c.icon !== ""
@@ -65,7 +82,14 @@ Rectangle {
       opacity: c.canRight ? 1 : 0.3
       color: rma.containsMouse && c.canRight ? Qt.alpha(Theme.accent, 0.35) : "transparent"
       Icon { anchors.centerIn: parent; name: "chevron_right"; font.pixelSize: 18; color: Theme.accent }
-      MouseArea { id: rma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: if (c.canRight) c.moved(1) }
+      MouseArea {
+        id: rma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        preventStealing: true
+        onClicked: mouse => { mouse.accepted = true; if (c.canRight) c.moved(1) }
+      }
     }
     Rectangle {
       width: 22; height: 22; radius: 11
@@ -73,7 +97,14 @@ Rectangle {
       color: xma.containsMouse ? Qt.alpha(Theme.active, 0.30) : "transparent"
       Behavior on color { ColorAnimation { duration: Theme.animFast } }
       Icon { anchors.centerIn: parent; name: "close"; font.pixelSize: 16; color: xma.containsMouse ? Theme.active : DeskTheme.textMuted }
-      MouseArea { id: xma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: c.removed() }
+      MouseArea {
+        id: xma
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        preventStealing: true
+        onClicked: mouse => { mouse.accepted = true; c.removed() }
+      }
     }
   }
 }

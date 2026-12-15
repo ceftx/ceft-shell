@@ -337,6 +337,31 @@ cmd_wall() {
     [ "$arg" = restore ] || ok "Wallpaper: $(basename "$f")"
 }
 
+# ── Ceft: control independiente del reconocimiento de voz ──────────
+cmd_mic() {
+    local sub=${1:-status}
+    case $sub in
+        on|off|toggle)
+            has qs || die "falta Quickshell (qs)"
+            local fn
+            case $sub in
+                on) fn=startWhisper ;;
+                off) fn=stopWhisper ;;
+                toggle) fn=toggleWhisper ;;
+            esac
+            qs ipc call mictoup "$fn" >/dev/null || die "no pude comunicarme con ceft-shell"
+            case $sub in
+                on) ok "Encendiendo Whisper; Ceft sigue activo" ;;
+                off) ok "Apagando solo Whisper; Ceft y el micrófono remoto siguen activos" ;;
+                toggle) ok "Estado de Whisper cambiado; Ceft sigue activo" ;;
+            esac ;;
+        status)
+            if pgrep -x mictoup-backend >/dev/null; then ok "Ceft: encendido"; else warn "Ceft: apagado"; fi
+            if pgrep -x whisper-server >/dev/null; then warn "Whisper: encendido"; else ok "Whisper: apagado"; fi ;;
+        *) die "uso: ceft-shell mic [on|off|toggle|status]" ;;
+    esac
+}
+
 # ── sesión ──────────────────────────────────────────────────────────
 cmd_reload() {
     in_hypr || die "no estás dentro de Hyprland"
@@ -363,6 +388,7 @@ cmd_doctor() {
     if [ -z "$miss" ]; then ok "Todos instalados"; else warn "Faltan: $(echo $miss)"; bad=1; fi
     info "Sistema"
     [ -x /usr/local/bin/vpn-killswitch ] && ok "killswitch $(/usr/local/bin/vpn-killswitch state)" || { warn "killswitch sin instalar (ceft-shell system)"; bad=1; }
+    [ -x /usr/local/bin/ceft-net ] && ok "panel de red (ceft-net)" || { warn "panel de red sin acceso root (ceft-shell net setup)"; bad=1; }
     has claude && ok "claude $(claude --version 2>/dev/null | head -1)" || warn "Claude Code sin instalar: el widget de IA queda vacío (ceft-shell ai)"
     has ddcutil && ok "ddcutil (brillo DDC/CI)" || warn "falta ddcutil (brillo del monitor): ceft-shell pkgs install"
     if has snapper; then
@@ -526,6 +552,19 @@ cmd_secret() {
         list)
             secret-tool search --all service ceft-shell 2>&1 | sed -n 's/^attribute\.name = //p' | sort -u ;;
         *) die "uso: ceft-shell secret set|get|delete <nombre> | list" ;;
+    esac
+}
+
+# ── Red: UFW, WireGuard, Tailscale ──────────────────────────────────
+# `net setup` instala /usr/local/bin/ceft-net (root) y el sudoers. El resto se delega en ese programa.
+cmd_net() {
+    local sub=${1:-status}
+    case $sub in
+        setup) sudo bash "$CEFT_DIR/system/netsec/install.sh" "$USER" ;;
+        self-test) python3 "$CEFT_DIR/system/netsec/ceft-net" self-test ;;
+        *)
+            [ -x /usr/local/bin/ceft-net ] || die "falta ceft-net (ceft-shell net setup)"
+            sudo -n /usr/local/bin/ceft-net "$@" ;;
     esac
 }
 
@@ -800,6 +839,8 @@ cmd_system() {
     fi
     info "Killswitch VPN (/usr/local/bin/vpn-killswitch + sudoers + servicio docker)"
     sudo bash "$ks/install.sh" "$USER" || rc=1
+    info "Panel de red (UFW, WireGuard, Tailscale: /usr/local/bin/ceft-net)"
+    sudo bash "$CEFT_DIR/system/netsec/install.sh" "$USER" || rc=1
     info "Brillo del monitor por DDC/CI (módulo i2c-dev + regla udev + grupo i2c)"
     sudo bash "$CEFT_DIR/system/ddc/install.sh" "$USER" || rc=1
     if has snapper && [ "$(findmnt -no FSTYPE / 2>/dev/null)" = btrfs ]; then
@@ -850,7 +891,7 @@ cmd_install() {
 
     info "Enlazando configs"; cmd_link
     info "Servicios";         enable_services
-    cmd_system || warn "No pude instalar el killswitch (ceft-shell system para reintentar)"
+    cmd_system || warn "No pude instalar componentes del sistema (ceft-shell system para reintentar)"
     if grep -qw dev <<<"$groups"; then cmd_ai || warn "No pude instalar las herramientas de IA (ceft-shell ai para reintentar)"; fi
 
     if getent group docker >/dev/null && ! id -nG | grep -qw docker; then
@@ -1716,7 +1757,8 @@ ${B}Instalar${N}
   install [--groups a,b] [--all] [-y]   paquetes + enlaces + servicios (grupos: $(cd "$PKG_DIR" && ls *.txt | sed 's/\.txt//' | grep -vx ignore | tr '\n' ' '))
   link                                  enlaza config/* en ~/.config (respalda lo que haya)
   files [status|push|pull]              archivos sueltos de files.txt (mimeapps, dolphin, htop...) que se copian, no se enlazan
-  system                                killswitch VPN, acceso DDC/CI (i2c-dev, grupo i2c) y snapper si está instalado
+  system                                killswitch VPN, panel de red, acceso DDC/CI (i2c-dev, grupo i2c) y snapper si está instalado
+  net setup | status | …                UFW, WireGuard y Tailscale (página Red del centro de control)
   vpn import <archivo.ovpn> [nombre]    importa tu VPN (sin autoconectar) y apunta el killswitch a ese servidor
   appimage add|remove|run|sync|list     registra AppImages en el launcher (add) y córrelos sin atarlos a la terminal (run)
   ai                                    Node (fnm) + Claude Code (widget de uso de IA)
@@ -1729,6 +1771,7 @@ ${B}Día a día${N}
   binds                                 lista los atajos y sus ids
   gamemode [on|off|toggle|status] [--json]   modo juego: sin animaciones/blur/sombras/huecos + no molestar (SUPER+G)
   brightness [get|set N|+N|-N] [--json] brillo del monitor (DDC/CI con ddcutil o backlight)
+  mic [on|off|toggle|status]            enciende o detiene solo Whisper; Ceft y el micrófono remoto siguen activos
   session-check [--json]                bloqueos antes de apagar (pacman, descargas, grabación); salida 1 si hay
   preset list [--json] | save <nombre> [desc] | load <nombre> | delete <nombre>   presets de apariencia
   reload                                recarga Hyprland y reinicia la barra
@@ -1755,7 +1798,7 @@ EOF
 
 cmd=${1:-help}; shift || true
 case $cmd in
-    install|link|system|ai|theme|wall|idle|reload|doctor|update|upgrade|save|release|rollback|pkgs|binds|edit|preset|gamemode|brightness|migrate|snapshots|secret|files|vpn|appimage|plymouth) "cmd_$cmd" "$@" ;;
+    install|link|system|ai|theme|wall|idle|mic|reload|doctor|update|upgrade|save|release|rollback|pkgs|binds|edit|preset|gamemode|brightness|migrate|snapshots|secret|files|vpn|net|appimage|plymouth) "cmd_$cmd" "$@" ;;
     session-check) cmd_session_check "$@" ;;
     version|-v|--version) cat "$CEFT_DIR/VERSION" ;;
     help|-h|--help) usage ;;

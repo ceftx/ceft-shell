@@ -17,6 +17,7 @@ Item {
     id: topZone
     barWindow: root.barWin
     ids: BarConfig.left
+    chromeless: !BarConfig.modulePills
     spacing: 8
     anchors { top: parent.top; topMargin: 10; horizontalCenter: parent.horizontalCenter }
     height: Math.min(implicitHeight, root.sideMax)
@@ -93,6 +94,7 @@ Item {
     id: bottomZone
     barWindow: root.barWin
     ids: BarConfig.right
+    chromeless: !BarConfig.modulePills
     spacing: 6
     anchors { bottom: parent.bottom; bottomMargin: 10; horizontalCenter: parent.horizontalCenter }
     height: Math.min(implicitHeight, root.sideMax)

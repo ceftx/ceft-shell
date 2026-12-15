@@ -24,13 +24,25 @@
     "avatar": "~/.face"
   },
   "enabled": [
-    "profile",
-    "clock",
     "bigclock",
     "media",
     "weather",
     "calendar",
+    "converter",
+    "profile",
     "resources",
-    "converter"
-  ]
+    "clock"
+  ],
+  "icons": [],
+  "layout": {
+    "left": [
+      "clock"
+    ],
+    "right": [
+      "profile",
+      "resources"
+    ],
+    "bottomLeft": [],
+    "bottomRight": []
+  }
 }

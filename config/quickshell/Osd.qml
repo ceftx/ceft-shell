@@ -6,6 +6,7 @@ import Quickshell.Services.Pipewire
 import QtQuick
 import QtQuick.Layouts
 import qs.services
+import qs.dynamicisland
 
 // OSD: píldora de vidrio centrada abajo (arriba de la barra si ésta está abajo) para volumen, micrófono y brillo.
 // Barra vertical: al costado de la barra, centrado en vertical.
@@ -30,6 +31,8 @@ Scope {
   property bool shown: false
 
   function show(k, v, m) {
+    // Si la isla captura OSD, no mostrar la píldora flotante
+    if (IslandState.flashOsd(k, v, m)) { shown = false; hideTimer.stop(); return }
     kind = k; value = v; muted = m; shown = true
     hideTimer.restart()
   }

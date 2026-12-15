@@ -32,7 +32,7 @@ return function(S)
     -- (el scrim a pantalla completa NO entra: quickshell-scrim / -netsettings-scrim)
     hl.layer_rule({
         name  = "quickshell-glass",
-        match = { namespace = "^quickshell-(bar|popup|netsettings|desktop|controlcenter|launcher|overview|sidebar|notif|osd)$" },
+        match = { namespace = "^quickshell-(bar|popup|netsettings|desktop|launcher|overview|sidebar|notif|osd|dock|voice)$" },
         blur  = true,
         ignore_alpha = 0.2,
     })
@@ -45,6 +45,48 @@ return function(S)
         size  = "1040 700",
         center = true,
     })
+
+    -- Centro de control: ventana normal. El clic afuera cambia el foco y no la cierra.
+    hl.window_rule({
+        name  = "ceft-controlcenter",
+        match = { title = "^Centro de control$" },
+        float = true,
+        size  = "1100 720",
+        center = true,
+    })
+
+    -- Aviso de Chromium/Brave "X is sharing your screen". Hide pide minimizar
+    -- y Hyprland no minimiza, así que la ventana se queda en el centro (y dentro
+    -- de la captura). Va a un workspace especial silencioso: no se ve, no entra
+    -- en la imagen compartida y el stream del monitor sigue.
+    hl.window_rule({
+        name  = "hide-share-indicator",
+        match = { title = "is sharing" },
+        float = true,
+        no_focus = true,
+        workspace = "special:share silent",
+    })
+
+    -- El título a veces llega después de mapear, y la regla de arriba no alcanza.
+    -- Cada reload crea suscripciones nuevas: se sueltan las anteriores.
+    local function parkShareIndicator(w)
+        if not w or not w.mapped then return end
+        local title = w.title or ""
+        if not title:find("is sharing", 1, true) then return end
+        local ws = w.workspace
+        if ws and ws.special and ws.name == "special:share" then return end
+        hl.dispatch(hl.dsp.window.move({ window = w, workspace = "special:share", silent = true }))
+    end
+    if _G.ceft_share_indicator_subs then
+        for _, sub in ipairs(_G.ceft_share_indicator_subs) do
+            pcall(function() sub:remove() end)
+        end
+    end
+    _G.ceft_share_indicator_subs = {
+        hl.on("window.open", parkShareIndicator),
+        hl.on("window.title", parkShareIndicator),
+    }
+    for _, w in ipairs(hl.get_windows()) do parkShareIndicator(w) end
 
     -- Terminal desplegable (SUPER+D, scripts/dropterm): kitty "ceft-dropterm" en el workspace
     -- especial "dropterm", flotante, 70% x 45%, centrada arriba, con slide desde arriba.

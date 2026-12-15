@@ -35,6 +35,7 @@ Item {
     anchors.margins: -4
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
+    preventStealing: true
     onClicked: sw.toggled(!sw.checked)
   }
 }

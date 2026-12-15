@@ -32,6 +32,7 @@ Item {
     { id: "wall-next",   title: "Wallpaper siguiente", sub: "Cambia el fondo y los colores", icon: "wallpaper", kw: "fondo wall papel next", cmd: cli + " wall next" },
     { id: "wall-random", title: "Wallpaper aleatorio", sub: "Elige uno al azar", icon: "shuffle", kw: "fondo wall random azar", cmd: cli + " wall random" },
     { id: "cc",          title: "Centro de control", sub: "Apariencia, escritorio, ventanas, atajos", icon: "tune", kw: "ajustes configuracion settings", cmd: "qs ipc call controlcenter open" },
+    { id: "net",         title: "Red: UFW, WireGuard y Tailscale", sub: "Reglas, túneles y rendimiento", icon: "shield", kw: "ufw firewall wireguard tailscale vpn red rendimiento", cmd: "qs ipc call controlcenter openTab red" },
     { id: "edit",        title: "Editar settings.lua", sub: "Abre tus preferencias en kitty", icon: "edit_document", kw: "config editar", cmd: "setsid -f kitty --title ceft-settings -e " + cli + " edit settings >/dev/null 2>&1" },
     { id: "lock",        title: "Bloquear", sub: "Bloquea la sesión", icon: "lock", kw: "lock pantalla", cmd: "if command -v hyprlock >/dev/null; then hyprlock; else loginctl lock-session; fi" },
     { id: "gamemode",    title: GameMode.on ? "Modo juego: desactivar" : "Modo juego", sub: GameMode.on ? "Vuelve a las animaciones, el blur y los avisos" : "Sin animaciones ni blur, no molestar activado", icon: "sports_esports", kw: "juego game gaming gamemode rendimiento fps", gamemode: true },

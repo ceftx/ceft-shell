@@ -30,7 +30,12 @@ CCPage {
       page.monoFonts = Array.from(mono).sort(cmp).map(f => ({ v: f, l: f }))
     }
   }
-  Component.onCompleted: fonts.run("fc-list : family | sort -u; echo @@mono; { fc-list :spacing=100 family; fc-list : family | grep -iE 'mono|code|nerd'; } | sort -u")
+  property var tzAll: []
+  CCRun { id: tzRun; onFinished: (c, out) => page.tzAll = out.split("\n").map(s => s.trim()).filter(s => s !== "") }
+  Component.onCompleted: {
+    fonts.run("fc-list : family | sort -u; echo @@mono; { fc-list :spacing=100 family; fc-list : family | grep -iE 'mono|code|nerd'; } | sort -u")
+    tzRun.run("timedatectl list-timezones")
+  }
 
   // ── transparencias ──
   CCGroup {
@@ -107,14 +112,26 @@ CCPage {
   readonly property bool secs: CCCustom.uiGet("clockSeconds") === true
   readonly property string timeFmt: (h24 ? "HH:mm" : "h:mm") + (secs ? ":ss" : "") + (h24 ? "" : " AP")
   readonly property string dateFmt: String(CCCustom.uiGet("dateFormat") ?? "ddd, dd/MM")
+  readonly property string clockTz: String(CCCustom.uiGet("clockTimezone") ?? "")
+  readonly property bool clockDual: CCCustom.uiGet("clockDual") === true
+  readonly property bool previewDual: clockDual && clockTz !== ""
+  // Vista previa: con dual → local + zona; con solo zona → esa zona; si no → local
+  readonly property string previewPrimaryTz: previewDual ? "" : clockTz
+  readonly property string previewSecondaryTz: previewDual ? clockTz : ""
   readonly property var es: Qt.locale("es_ES")
   readonly property var dateOptions: ["ddd, dd/MM", "dd/MM/yyyy", "d MMM", "dddd d 'de' MMMM", "yyyy-MM-dd"].map(f => ({ v: f, l: es.toString(now, f) }))
+  readonly property var tzOptions: [{ v: "", l: "Sistema (local)" }].concat(
+    tzAll.map(z => ({ v: z, l: z.replace(/_/g, " ") }))
+  )
+
+  TzClock { id: prevPrimary; timezone: page.previewPrimaryTz; dateFormat: page.dateFmt }
+  TzClock { id: prevSecondary; timezone: page.previewSecondaryTz }
 
   CCGroup {
     title: "Reloj"
     icon: "schedule"
-    resettable: ["clock24h", "clockSeconds", "dateFormat"].some(k => CCCustom.uiIsSet(k))
-    onResetClicked: CCCustom.resetUi(["clock24h", "clockSeconds", "dateFormat"])
+    resettable: ["clock24h", "clockSeconds", "dateFormat", "clockTimezone", "clockDual"].some(k => CCCustom.uiIsSet(k))
+    onResetClicked: CCCustom.resetUi(["clock24h", "clockSeconds", "dateFormat", "clockTimezone", "clockDual"])
 
     // vista previa
     Item {
@@ -125,7 +142,7 @@ CCPage {
         anchors.centerIn: parent
         spacing: 16
         Text {
-          text: page.es.toString(page.now, page.dateFmt)
+          text: prevPrimary.dateText || page.es.toString(page.now, page.dateFmt)
           anchors.baseline: tm.baseline
           color: DeskTheme.textMuted
           font.family: Theme.fontSans
@@ -133,10 +150,20 @@ CCPage {
         }
         Text {
           id: tm
-          text: page.es.toString(page.now, page.timeFmt)
+          text: prevPrimary.timeText || page.es.toString(page.now, page.timeFmt)
           color: Theme.foreground
           font.family: Theme.fontSans
           font.pixelSize: 38
+          font.weight: Font.DemiBold
+          font.features: ({ "tnum": 1 })
+        }
+        Text {
+          visible: page.previewDual
+          anchors.baseline: tm.baseline
+          text: "·  " + prevSecondary.timeText + "  " + prevSecondary.shortLabel
+          color: DeskTheme.textMuted
+          font.family: Theme.fontSans
+          font.pixelSize: 20
           font.weight: Font.DemiBold
           font.features: ({ "tnum": 1 })
         }
@@ -152,6 +179,42 @@ CCPage {
     }
     UiSwitch { key: "clock24h"; label: "Formato de 24 horas"; desc: "Apagado: 12 horas con AM/PM"; icon: "schedule" }
     UiSwitch { key: "clockSeconds"; label: "Mostrar segundos"; icon: "timer" }
+    CCRow {
+      label: "Zona horaria de la barra"
+      desc: page.clockTz === ""
+        ? "Por defecto usa la del sistema. Elegí otra para mostrar solo esa hora."
+        : (page.clockDual ? "Con doble reloj: local + " + Theme.tzLabel(page.clockTz) : "La barra muestra " + Theme.tzLabel(page.clockTz) + " (el sistema no cambia)")
+      icon: "public"
+      modified: CCCustom.uiIsSet("clockTimezone")
+      controlWidth: 420
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: 8
+        CCSelect {
+          searchable: true
+          maxRows: 8
+          items: page.tzOptions
+          value: page.clockTz
+          placeholder: page.clockTz === "" ? "Sistema (local)" : page.clockTz
+          onPicked: v => CCCustom.setUi("clockTimezone", v)
+        }
+        CCButton {
+          visible: page.clockTz !== ""
+          compact: true
+          icon: "restart_alt"
+          label: "Usar hora del sistema"
+          onClicked: CCCustom.setUi("clockTimezone", "")
+        }
+      }
+    }
+    UiSwitch {
+      key: "clockDual"
+      label: "Doble reloj"
+      desc: page.clockTz === ""
+        ? "Primero elegí una zona arriba; muestra hora local y la zona juntas"
+        : "Hora local · " + Theme.tzLabel(page.clockTz) + " en la barra"
+      icon: "history_toggle_off"
+    }
     CCRow {
       label: "Formato de fecha"
       desc: "Códigos de Qt: d dd ddd dddd · M MM MMM MMMM · yy yyyy"

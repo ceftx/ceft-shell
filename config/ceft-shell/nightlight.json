@@ -1,6 +1,6 @@
 {
   "enabled": false,
-  "temp": 2400,
+  "temp": 1500,
   "auto": false,
   "from": "20:00",
   "to": "07:00"

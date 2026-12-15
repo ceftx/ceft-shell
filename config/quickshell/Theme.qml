@@ -76,6 +76,9 @@ Singleton {
   readonly property bool clockSeconds: u.clockSeconds ?? false
   readonly property string dateFormat: u.dateFormat ?? "ddd, dd/MM"
   readonly property string timeFormat: (clock24h ? "HH:mm" : "h:mm") + (clockSeconds ? ":ss" : "") + (clock24h ? "" : " AP")
+  // Zona IANA para la barra ("" = sistema). Con clockDual se muestra local + esta zona.
+  readonly property string clockTimezone: String(u.clockTimezone ?? "")
+  readonly property bool clockDual: u.clockDual === true
   readonly property var dayNames: ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"]
   readonly property var monthNames: ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
   // Fecha en español sin depender del locale del sistema. Tokens: dddd ddd dd d MMMM MMM MM M yyyy yy; 'texto' literal.
@@ -88,6 +91,11 @@ Singleton {
       "yyyy": String(d.getFullYear()), "yy": pad(d.getFullYear() % 100)
     }
     return String(fmt).replace(/'([^']*)'|dddd|ddd|dd|d|MMMM|MMM|MM|M|yyyy|yy/g, (m, lit) => lit !== undefined ? lit : map[m])
+  }
+  function tzLabel(tz) {
+    if (!tz) return "Local"
+    const p = String(tz).split("/")
+    return p[p.length - 1].replace(/_/g, " ")
   }
 
   // ── Ronda 2: barra estilo end-4 (a todo el ancho, casi transparente) ──
@@ -109,7 +117,8 @@ Singleton {
   // bar.json "groupBackground": true los enciende (0.55)
   readonly property real groupAlpha: BarConfig.groupBackground ? 0.55 : (t.groupAlpha ?? 0)
   readonly property color groupBg: Qt.alpha(surface, groupAlpha)
-  // Estilo "islands": píldoras de vidrio sobre el fondo, sin barra
+  // Píldoras de vidrio (grouped / spread / capsule). Callers: Island.qml, BarRow, DynamicIsland.
+  // Plan: Isla pegada layouts Impasto.
   readonly property color islandBg: Qt.alpha(background, Math.max(glassAlpha, 0.6))
   readonly property color islandEdge: Qt.alpha(foreground, 0.12)
   readonly property color accentContainer: Qt.alpha(accent, 0.22)
@@ -163,7 +172,9 @@ Singleton {
     "videocam": 0xe04b,
     "screen_share": 0xe0e2,
     "sports_esports": 0xea28,
-    "brightness_medium": 0xe1ae
+    "brightness_medium": 0xe1ae,
+    "brightness_6": 0xe1ae,
+    "apps": 0xe5c3
   })
   function sym(names) {
     return String(names).split(" ").map(n => symbolMap[n] ? String.fromCodePoint(symbolMap[n]) : n).join("\u2009")

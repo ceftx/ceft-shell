@@ -29,9 +29,19 @@ CCPage {
   CCGroup {
     title: "Posición y estilo"
     icon: "dashboard_customize"
-    resettable: ["position", "style", "groupBackground", "showBackground", "autohide", "divider"].some(k => CCCustom.barIsSet(k))
-    onResetClicked: CCCustom.resetBar(["position", "style", "groupBackground", "showBackground", "autohide", "divider"])
+    resettable: ["enabled", "position", "style", "islandAttached", "pills", "groupBackground", "showBackground", "autohide", "divider"].some(k => CCCustom.barIsSet(k))
+    onResetClicked: CCCustom.resetBar(["enabled", "position", "style", "islandAttached", "pills", "groupBackground", "showBackground", "autohide", "divider"])
 
+    CCRow {
+      label: "Mostrar barra"
+      desc: "Apagado = solo dock flotante (launcher y Centro de control por atajos)"
+      icon: "dock_to_bottom"
+      modified: CCCustom.barIsSet("enabled")
+      CCSwitch {
+        checked: CCCustom.barGet("enabled") !== false
+        onToggled: v => CCCustom.setBar("enabled", v)
+      }
+    }
     CCRow {
       label: "Posición"
       icon: "swap_vert"
@@ -44,16 +54,37 @@ CCPage {
     }
     CCRow {
       label: "Estilo"
-      desc: "Pegada al borde, flotante o grupos como píldoras sueltas"
+      desc: "Pegada · flotante · agrupada (junto a la isla) · extrema (bordes) · una isla"
       icon: "style"
       modified: CCCustom.barIsSet("style")
       CCSegmented {
-        options: [{ v: "hug", l: "Pegada", icon: "dock_to_bottom" }, { v: "float", l: "Flotante", icon: "web_asset" }, { v: "islands", l: "Islas", icon: "bubble_chart" }]
-        value: CCCustom.barGet("style")
+        options: [
+          { v: "hug", l: "Pegada", icon: "dock_to_bottom" },
+          { v: "float", l: "Flotante", icon: "web_asset" },
+          { v: "grouped", l: "Agrupada", icon: "view_column" },
+          { v: "spread", l: "Extrema", icon: "view_week" },
+          { v: "capsule", l: "Una isla", icon: "crop_16_9" }
+        ]
+        value: {
+          const s = CCCustom.barGet("style")
+          return s === "islands" ? "grouped" : s
+        }
         onPicked: v => CCCustom.setBar("style", v)
       }
     }
-    UiSwitch { file: "bar"; key: "groupBackground"; label: "Fondo de grupos"; desc: "Un fondo tonal detrás de cada grupo de módulos"; icon: "layers" }
+    CCRow {
+      visible: ["grouped", "spread", "capsule", "islands"].indexOf(CCCustom.barGet("style")) >= 0
+      label: "Isla pegada al borde"
+      desc: "La cápsula central (o la banda) queda a ras, como un notch"
+      icon: "vertical_align_top"
+      modified: CCCustom.barIsSet("islandAttached")
+      CCSwitch {
+        checked: CCCustom.barGet("islandAttached") !== false
+        onToggled: v => CCCustom.setBar("islandAttached", v)
+      }
+    }
+    UiSwitch { file: "bar"; key: "pills"; label: "Pastillas"; desc: "Caja redondeada detrás de cada módulo. Apagado, los iconos quedan sueltos"; icon: "rounded_corner" }
+    UiSwitch { file: "bar"; key: "groupBackground"; label: "Fondo de grupos"; desc: "Con pastillas encendidas, el fondo es tonal en vez de vidrio"; icon: "layers" }
     UiSwitch { file: "bar"; key: "showBackground"; label: "Fondo de la barra"; desc: "Apagado, los módulos flotan sobre el wallpaper"; icon: "texture" }
     UiSwitch { file: "bar"; key: "autohide"; label: "Ocultar automáticamente"; desc: "Se esconde y reaparece al acercar el puntero al borde"; icon: "visibility_off" }
     CCRow {
@@ -136,7 +167,18 @@ CCPage {
           Text { height: 30; verticalAlignment: Text.AlignVCenter; text: "En la bandeja ahora:"; color: DeskTheme.textFaint; font.family: Theme.fontSans; font.pixelSize: 12 }
           Repeater {
             id: now
-            model: SystemTray.items.values.filter(i => CCCustom.trayHidden.indexOf(i.id) < 0)
+            model: {
+              try {
+                const vals = SystemTray.items.values
+                if (!vals || vals.length === undefined) return []
+                const out = []
+                for (let i = 0; i < vals.length; i++) {
+                  const it = vals[i]
+                  if (it && CCCustom.trayHidden.indexOf(it.id) < 0) out.push(it)
+                }
+                return out
+              } catch (e) { return [] }
+            }
             CCChip {
               required property var modelData
               implicitHeight: 30
@@ -171,5 +213,17 @@ CCPage {
     onResetClicked: CCCustom.resetBar(["clock.showWeather", "clock.showDate"])
     UiSwitch { file: "bar"; key: "clock.showWeather"; label: "Mostrar el clima"; desc: "Temperatura junto a la hora"; icon: "partly_cloudy_day" }
     UiSwitch { file: "bar"; key: "clock.showDate"; label: "Mostrar la fecha"; icon: "calendar_today"; last: true }
+  }
+
+  // ── Isla dinámica ──
+  CCGroup {
+    title: "Isla dinámica"
+    icon: "nest_clock_farsight_analog"
+    subtitle: "Agregá el módulo «Isla dinámica» en Disposición (centro). Reemplaza al reloj suelto."
+    resettable: ["island.captureOsd", "island.captureNotifs", "island.showActivities"].some(k => CCCustom.uiIsSet(k))
+    onResetClicked: CCCustom.resetUi(["island.captureOsd", "island.captureNotifs", "island.showActivities"])
+    UiSwitch { key: "island.captureOsd"; label: "Capturar OSD"; desc: "Volumen y brillo se muestran en la isla"; icon: "tune" }
+    UiSwitch { key: "island.captureNotifs"; label: "Capturar notificaciones"; desc: "Flash breve en la isla (las críticas también en esquina)"; icon: "notifications" }
+    UiSwitch { key: "island.showActivities"; label: "Mostrar actividades"; desc: "Media y privacidad junto al reloj"; icon: "music_note"; last: true }
   }
 }

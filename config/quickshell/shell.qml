@@ -9,11 +9,9 @@ import qs.screenshot
 import qs.services
 import qs.sidebar
 import qs.taskmgr
+import qs.dock
 
-// Barra estilo Omarchy: una por monitor.
-//   izquierda: menú + workspaces
-//   centro:    reloj ("dddd HH:mm", click alterna fecha)
-//   derecha:   tray, bluetooth, red, audio, batería, power
+// Barra estilo Omarchy: una por monitor + dock flotante por pantalla.
 ShellRoot {
   NetSettings {}
   TaskManager {}
@@ -22,17 +20,21 @@ ShellRoot {
   Launcher {}
   Overview {}
   Sidebar {}
+  VoiceDock {}
   WallRotator {}
   PowerDialog {}
   PowerMenu {}
   NotifPopups {}
   Osd {}
   Screenshot {}
+  // Instancia el receptor de Mic-to-Up con la sesión (no espera a abrir la página).
+  readonly property var micToUp: MicToUp
   Variants {
     model: Quickshell.screens
-    Bar {
+    Scope {
       required property var modelData
-      screen: modelData
+      Bar { screen: modelData }
+      Dock { screen: modelData }
     }
   }
 }

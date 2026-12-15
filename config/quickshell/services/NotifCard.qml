@@ -57,6 +57,7 @@ Item {
       anchors.fill: parent
       cursorShape: (card.defaultAct || !card.popup) ? Qt.PointingHandCursor : Qt.ArrowCursor
       onClicked: {
+        Notifs.focusEntry(card.entry)
         card.activated()
         if (card.defaultAct) Notifs.invoke(card.entry.id, "default")
         else if (card.popup) card.dismissed()

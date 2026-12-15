@@ -1,8 +1,4 @@
 {
-  "groupBackground": false,
-  "showBackground": true,
-  "autohide": false,
-  "divider": "dots",
   "left": [
     "launcher",
     "activeWindow"
@@ -10,7 +6,7 @@
   "center": [
     "resources",
     "workspaces",
-    "clock"
+    "dynamicIsland"
   ],
   "right": [
     "record",
@@ -28,5 +24,8 @@
   "clock": {
     "showWeather": true,
     "showDate": true
-  }
+  },
+  "groupBackground": true,
+  "showBackground": false,
+  "divider": "space"
 }

@@ -10,10 +10,13 @@ GridLayout {
   columns: vertical ? 1 : 1000
   rowSpacing: spacing
   columnSpacing: spacing
+  // Callers: BarRow.qml / BarColumn.qml. Schema: chromeless para banda capsule.
+  // User plan: Isla pegada layouts Impasto.
   required property var barWindow
   property var ids: []
   property bool autoSep: false
   property bool stretch: false     // un solo módulo: ocupa todo el ancho de la zona
+  property bool chromeless: false  // sin píldora propia (banda capsule / centro attached)
   property real spacing: 6
 
   function withSeps(list) {
@@ -32,6 +35,8 @@ GridLayout {
       modId: modelData
       barWindow: zone.barWindow
       stretch: zone.stretch && zone.ids.length === 1
+      // El logo de Arch es el único círculo. El resto de la zona, si va suelta, no lleva caja.
+      chromeless: zone.chromeless || modelData === "launcher"
     }
   }
 }

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Selector de compartir pantalla para xdg-desktop-portal-hyprland.
+# Caller: ~/.config/hypr/xdph.conf → screencopy.custom_picker_binary (el portal lo ejecuta).
+# No hay otro picker en el repo. Lee las env XDPH_* que pasa el portal y escribe
+# una línea [SELECTION]… en stdout. Si se cancela, stdout queda vacío.
+# User: "podemos hacer nuestra propia implementacion de esta pantalla del sistema? con quick shell?"
+set -u
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/result"
+export CEFT_SHARE_RESULT="$tmp/result"
+export CEFT_SHARE_ALLOW_TOKEN=0
+for arg in "$@"; do
+  [[ "$arg" == "--allow-token" ]] && export CEFT_SHARE_ALLOW_TOKEN=1
+done
+qs -p "$ROOT/config/quickshell/sharepick" >"$tmp/qs.out" 2>"$tmp/qs.err" || true
+if [[ -s "$tmp/result" ]]; then
+  cat "$tmp/result"
+fi

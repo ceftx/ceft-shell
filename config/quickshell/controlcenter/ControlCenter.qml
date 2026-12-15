@@ -1,14 +1,13 @@
 import Quickshell
 import Quickshell.Io
-import Quickshell.Wayland
-import Quickshell.Hyprland
 import QtQuick
 import QtQuick.Layouts
 import qs
 import qs.desktop
 
-// Centro de control: ventana flotante centrada (1100x720) sobre un velo.
-//   qs ipc call controlcenter open | close | toggle | openTab <rapido|apariencia|barra|escritorio|interfaz|hyprland|atajos|servicios|perfil|arranque|sistema>
+// Centro de control: ventana de aplicación (1100x720), flotante y centrada.
+// Clic afuera no la cierra: el foco pasa a la otra ventana. Esc o cerrar la ventana, sí.
+//   qs ipc call controlcenter open | close | toggle | openTab <rapido|apariencia|barra|escritorio|interfaz|hyprland|atajos|servicios|perfil|sistema>
 Scope {
   id: root
 
@@ -21,13 +20,17 @@ Scope {
     { id: "hyprland",   name: "Hyprland",   icon: "web_asset",   file: "HyprlandPage.qml" },
     { id: "shortcuts",  name: "Atajos",     icon: "keyboard",    file: "ShortcutsPage.qml" },
     { id: "services",   name: "Servicios",  icon: "cloud_sync",  file: "ServicesPage.qml" },
+    { id: "mic",        name: "Micrófono",  icon: "mic",         file: "MicPage.qml" },
     { id: "profile",    name: "Perfil",     icon: "account_circle", file: "ProfilePage.qml" },
+    { id: "net",        name: "Red",        icon: "shield",      file: "NetPage.qml" },
     { id: "plymouth",   name: "Arranque",   icon: "image",       file: "PlymouthPage.qml" },
     { id: "system",     name: "Sistema",    icon: "settings",    file: "SystemPage.qml" }
   ]
+  readonly property int navStep: 40
   readonly property var aliases: ({
     rapido: "quick", apariencia: "appearance", barra: "bar", escritorio: "desktop", interfaz: "interface",
-    ventanas: "hyprland", windows: "hyprland", atajos: "shortcuts", servicios: "services", perfil: "profile",
+    ventanas: "hyprland", windows: "hyprland", atajos: "shortcuts", servicios: "services", microfono: "mic", perfil: "profile",
+    red: "net", firewall: "net", ufw: "net", wireguard: "net", tailscale: "net", wg: "net",
     plymouth: "plymouth", arranque: "plymouth", boot: "plymouth", sistema: "system"
   })
   readonly property int tabIndex: Math.max(0, tabs.findIndex(t => t.id === CCState.tab))
@@ -51,53 +54,25 @@ Scope {
     }
   }
 
-  // 0..1 animado: aparición y desaparición
-  property real shown: CCState.open ? 1 : 0
-  Behavior on shown { NumberAnimation { duration: CCState.open ? 240 : 160; easing.type: Easing.OutCubic } }
-  readonly property bool mapped: CCState.open || shown > 0.001
-
-  readonly property var targetScreen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0]
-
-  // ── velo (sin blur: namespace distinto) ──
-  PanelWindow {
-    screen: root.targetScreen
-    visible: root.mapped
-    anchors { top: true; bottom: true; left: true; right: true }
-    exclusiveZone: -1
-    color: Qt.rgba(0, 0, 0, 0.30 * root.shown)
-    WlrLayershell.namespace: "quickshell-controlcenter-scrim"
-    // Capa Top (debajo de Overlay): si velo y ventana comparten capa, el compositor puede apilar
-    // el velo encima y cada click "dentro" de la ventana la cerraba. Igual que BarPopup.
-    WlrLayershell.layer: WlrLayer.Top
-    MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onPressed: CCState.open = false }
-  }
-
-  // ── ventana ──
-  PanelWindow {
+  FloatingWindow {
     id: win
-    screen: root.targetScreen
-    visible: root.mapped
+    visible: CCState.open
+    title: "Centro de control"
+    color: Theme.background
     implicitWidth: 1100
     implicitHeight: 720
-    exclusiveZone: -1   // 0 la centraría en el área libre bajo la barra; -1 la centra en la pantalla
-    color: "transparent"
-    WlrLayershell.namespace: "quickshell-controlcenter"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: CCState.open ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    minimumSize: Qt.size(920, 560)
+    onVisibleChanged: if (!visible) CCState.open = false
 
     FocusScope {
       id: card
       anchors.fill: parent
       focus: true
-      opacity: root.shown
-      scale: 0.965 + 0.035 * root.shown
-      transformOrigin: Item.Center
       Keys.onEscapePressed: CCState.open = false
 
       Rectangle {
         anchors.fill: parent
-        radius: 30
-        color: Qt.alpha(Theme.background, 0.86)
+        color: Theme.background
         border.width: 1
         border.color: Theme.glassEdge
       }
@@ -175,13 +150,13 @@ Scope {
           Item {
             Layout.fillWidth: true
             Layout.topMargin: 18
-            implicitHeight: root.tabs.length * 46
+            implicitHeight: root.tabs.length * root.navStep
             Rectangle {
               id: hl
               width: parent.width
-              height: 42
-              radius: 21
-              y: root.tabIndex * 46
+              height: 36
+              radius: 18
+              y: root.tabIndex * root.navStep
               color: Theme.accentContainer
               Behavior on y { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 0.9 } }
             }
@@ -192,12 +167,12 @@ Scope {
                 required property var modelData
                 required property int index
                 readonly property bool active: CCState.tab === modelData.id
-                y: index * 46
+                y: index * root.navStep
                 width: parent.width
-                height: 42
+                height: 36
                 Rectangle {
                   anchors.fill: parent
-                  radius: 21
+                  radius: 18
                   color: Theme.hover
                   opacity: !navItem.active && nma.containsMouse ? 1 : 0
                   Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
@@ -262,7 +237,7 @@ Scope {
         Loader {
           id: pageLoader
           anchors.fill: parent
-          active: root.mapped
+          active: CCState.open
           source: root.tabs[root.tabIndex].file
           onSourceChanged: enter.restart()
           ParallelAnimation {

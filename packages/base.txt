@@ -9,7 +9,7 @@ btrfs-progs
 zram-generator
 networkmanager
 wpa_supplicant
-ufw
+ufw                 # firewall; página Red del centro de control
 smartmontools
 git
 github-cli

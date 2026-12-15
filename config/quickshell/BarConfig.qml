@@ -22,22 +22,42 @@ Singleton {
   }
 
   // Ids válidos (ver gan-harness/spec-customize.md). Un módulo aparece una sola vez, salvo "divider".
-  readonly property var validIds: ["launcher", "activeWindow", "workspaces", "clock", "weather", "resources", "media",
+  readonly property var validIds: ["launcher", "activeWindow", "workspaces", "clock", "dynamicIsland", "weather", "resources", "media",
     "tray", "systemIcons", "record", "privacy", "power", "netSpeed", "updates", "keyboardLayout", "utilButtons", "notifications", "divider"]
   readonly property var defaultLeft: ["launcher", "activeWindow"]
-  readonly property var defaultCenter: ["resources", "workspaces", "clock"]
+  readonly property var defaultCenter: ["resources", "workspaces", "dynamicIsland"]
   readonly property var defaultRight: ["record", "privacy", "tray", "systemIcons", "notifications", "power"]
 
   function oneOf(v, list, def) { return list.indexOf(v) >= 0 ? v : def }
 
+  // false = modo solo dock (sin ventana de barra). Default true.
+  readonly property bool enabled: c.enabled !== false
   readonly property string position: oneOf(c.position, ["top", "bottom", "left", "right"], "top")
   readonly property bool isBottom: position === "bottom"
   readonly property bool isLeft: position === "left"
   readonly property bool isRight: position === "right"
   readonly property bool vertical: isLeft || isRight
   readonly property int thickness: vertical ? Theme.barW : Theme.barH       // grosor de la barra (alto o ancho)
-  readonly property string style: oneOf(c.style, ["hug", "float", "islands"], "float")
+  // hug | float | grouped | spread | capsule  (legacy "islands" → grouped)
+  readonly property string style: {
+    const raw = c.style === "islands" ? "grouped" : c.style
+    return oneOf(raw, ["hug", "float", "grouped", "spread", "capsule"], "float")
+  }
+  readonly property bool pillStyle: style === "grouped" || style === "spread" || style === "capsule"
+  readonly property bool grouped: style === "grouped" && !vertical
+  readonly property bool spread: style === "spread" || (vertical && pillStyle)
+  readonly property bool capsule: style === "capsule" && !vertical
+  // Isla/banda a ras del borde (radios superiores 0). Default on en estilos píldora.
+  readonly property bool islandAttached: {
+    if (vertical || !pillStyle) return false
+    if (c.islandAttached === undefined) return true
+    return c.islandAttached === true
+  }
+  // Hueco de la píldora cuando NO está pegada, y de los laterales cuando sí.
+  readonly property int sideFloatMargin: 6
   readonly property bool groupBackground: c.groupBackground === true
+  // Pastillas: caja redondeada por módulo. Apagado, los iconos quedan sueltos.
+  readonly property bool modulePills: c.pills === true
   readonly property bool showBackground: c.showBackground !== false
   readonly property bool autohide: c.autohide === true
   readonly property string divider: oneOf(c.divider, ["dots", "line", "space"], "dots")

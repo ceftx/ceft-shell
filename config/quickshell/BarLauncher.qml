@@ -7,6 +7,17 @@ Item {
   implicitWidth: Theme.barH - 12
   implicitHeight: Theme.barH - 12
 
+  HoverHandler { id: logoHover }
+
+  Rectangle {
+    anchors.fill: parent
+    radius: width / 2
+    color: logoHover.hovered ? Theme.hover : Theme.islandBg
+    border.width: 1
+    border.color: logoHover.hovered ? Theme.accent : Theme.islandEdge
+    Behavior on color { ColorAnimation { duration: Theme.animFast } }
+    Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+  }
   BarText {
     anchors.centerIn: parent
     text: ""   // logo Arch
@@ -14,13 +25,10 @@ Item {
     font.pixelSize: 17
     color: Theme.accent
     pill: false
-    onClicked: Quickshell.execDetached(["sh", "-c", "qs ipc call launcher toggle"])
   }
-  Rectangle {
-    anchors.fill: parent; radius: width / 2; color: "transparent"
-    border.width: 1; border.color: Theme.accent
-    opacity: logoHover.hovered ? 0.55 : 0
-    Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
-    HoverHandler { id: logoHover }
+  MouseArea {
+    anchors.fill: parent
+    cursorShape: Qt.PointingHandCursor
+    onClicked: Quickshell.execDetached(["sh", "-c", "qs ipc call launcher toggle"])
   }
 }

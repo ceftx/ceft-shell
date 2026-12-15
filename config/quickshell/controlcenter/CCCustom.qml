@@ -11,9 +11,11 @@ Singleton {
   id: root
 
   readonly property var barDef: ({
-    position: "top", style: "float", groupBackground: false, showBackground: true, autohide: false, divider: "dots",
+    enabled: true,
+    position: "top", style: "float", islandAttached: true,
+    groupBackground: false, pills: false, showBackground: true, autohide: false, divider: "dots",
     left: ["launcher", "activeWindow"],
-    center: ["resources", "workspaces", "clock"],
+    center: ["resources", "workspaces", "dynamicIsland"],
     right: ["record", "privacy", "tray", "systemIcons", "notifications", "power"],
     tray: { tint: true, hidden: ["nm-applet"] },
     clock: { showWeather: true, showDate: true }
@@ -23,6 +25,8 @@ Singleton {
     radius: 20, radiusSmall: 12, borderWidth: 1,
     fontSans: "Inter", fontMono: "JetBrainsMono Nerd Font", fontSize: 13,
     clock24h: true, clockSeconds: false, dateFormat: "ddd, dd/MM",
+    clockTimezone: "", clockDual: false,
+    island: { captureOsd: true, captureNotifs: true, showActivities: true },
     animations: true
   })
 
@@ -32,6 +36,7 @@ Singleton {
     { id: "activeWindow",   name: "Ventana activa",      icon: "web_asset" },
     { id: "workspaces",     name: "Espacios de trabajo", icon: "grid_view" },
     { id: "clock",          name: "Reloj",               icon: "schedule" },
+    { id: "dynamicIsland",  name: "Isla dinámica",       icon: "nest_clock_farsight_analog" },
     { id: "weather",        name: "Clima",               icon: "partly_cloudy_day" },
     { id: "resources",      name: "Recursos y uso de IA", icon: "memory" },
     { id: "media",          name: "Multimedia",          icon: "music_note" },
@@ -60,7 +65,17 @@ Singleton {
     watchChanges: true
     atomicWrites: true
     onFileChanged: reload()
-    onLoaded: { try { const o = JSON.parse(text()); root.bar = (o && typeof o === "object") ? o : ({}) } catch (e) { console.warn("bar.json inválido:", e) } root.flush("bar") }
+    onLoaded: {
+      try {
+        const o = JSON.parse(text())
+        if (o && typeof o === "object" && !Array.isArray(o)) root.bar = o
+        else { console.warn("bar.json: se esperaba un objeto"); root.bar = ({}) }
+      } catch (e) {
+        // No vaciar un bar en memoria válido por una lectura parcial (atomicWrites / carrera)
+        console.warn("bar.json inválido:", e, "· se mantiene el estado en memoria")
+      }
+      root.flush("bar")
+    }
     onLoadFailed: { root.bar = ({}); root.flush("bar") }
   }
   FileView {

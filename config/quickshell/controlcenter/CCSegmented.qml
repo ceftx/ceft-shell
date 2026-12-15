@@ -10,6 +10,9 @@ Rectangle {
   property var value
   signal picked(var v)
 
+  // Los delegates del Repeater a veces no resuelven el id `s` en onClicked.
+  function choose(v) { picked(v) }
+
   implicitHeight: 34
   implicitWidth: row.implicitWidth + 6
   radius: height / 2
@@ -21,12 +24,14 @@ Rectangle {
     id: row
     anchors.centerIn: parent
     spacing: 2
+    // Referencia estable para el delegate (mismo patrón que CCSelect)
+    readonly property var select: s
     Repeater {
       model: s.options
       Rectangle {
         id: seg
         required property var modelData
-        readonly property bool on: s.value === modelData.v
+        readonly property bool on: row.select.value === modelData.v
         height: 28
         width: inner.implicitWidth + 24
         radius: 14
@@ -57,7 +62,14 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
           }
         }
-        MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: s.picked(seg.modelData.v) }
+        MouseArea {
+          id: ma
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          preventStealing: true
+          onClicked: row.select.choose(seg.modelData.v)
+        }
       }
     }
   }

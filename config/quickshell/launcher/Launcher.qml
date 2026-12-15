@@ -485,9 +485,13 @@ Scope {
           y: card.height - 46
 
           Row {
+            id: hintsRow
             anchors { left: parent.left; leftMargin: 22; verticalCenter: parent.verticalCenter }
             spacing: 14
-            opacity: noticeBox.visible ? 0 : 1
+            // si los prefijos de la derecha no dejan lugar, se ocultan los atajos para no encimarse
+            readonly property real rightUsed: prefixRow.visible ? prefixRow.implicitWidth + 16 + 24 : 0
+            readonly property bool fits: 22 + implicitWidth + rightUsed <= parent.width
+            opacity: noticeBox.visible || !fits ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
             Repeater {
               model: scope.emoji ? [{ k: "↵", t: "pegar" }, { k: "⇧↵", t: "copiar" }, { k: "←↑↓→", t: "mover" }, { k: "^T", t: "tono" }] : scope.clip ? [{ k: "↵", t: "pegar" }, { k: "⇧↵", t: "copiar" }, { k: "Supr", t: "borrar" }, { k: "^P", t: "fijar" }] : search.mode === "apps" ? [{ k: "↑↓", t: "elegir" }, { k: "↵", t: "abrir" }, { k: "^H", t: "ocultar" }, { k: "Esc", t: "cerrar" }] : [{ k: "↑↓", t: "elegir" }, { k: "↵", t: "abrir" }, { k: "Esc", t: "cerrar" }]
@@ -590,6 +594,7 @@ Scope {
           }
 
           Row {
+            id: prefixRow
             visible: !scope.clip && !scope.emoji
             anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
             spacing: 4

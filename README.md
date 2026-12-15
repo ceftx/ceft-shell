@@ -71,9 +71,25 @@ extra_binds = {
 | `ceft-shell pkgs add dev nodejs` | instala el paquete y lo agrega a `packages/dev.txt` |
 | `ceft-shell files [status\|push\|pull]` | configs sueltas de `files.txt` (mimeapps, Dolphin, htop, git) que se copian al repo en cada `save` |
 | `ceft-shell vpn import <archivo.ovpn>` | importa tu VPN sin autoconectar y apunta el killswitch a ese servidor |
+| `ceft-shell net setup` | acceso del panel Red (UFW, WireGuard, Tailscale) |
+| `ceft-shell mic [on\|off\|toggle\|status]` | enciende o detiene solo Whisper; Ceft y el micrófono remoto siguen activos |
 | `ceft-shell doctor` | revisa config, enlaces y paquetes |
 
 Flujo típico: editás (los cambios se aplican al instante porque `~/.config` apunta al repo), después `ceft-shell save` y, en la otra máquina, `ceft-shell update`.
+
+## Red: UFW, WireGuard y Tailscale
+
+En el centro de control, pestaña **Red** (`SUPER+T`, o `: red` en el launcher): firewall, túneles y el tráfico de cada interfaz.
+
+Los paquetes entran con la instalación: `ufw` (grupo base), `wireguard-tools`, `openresolv`, `iptables` y `tailscale` (grupo desktop). `ceft-shell update` instala los que falten.
+
+Para ver las reglas y cambiarlas sin contraseña cada vez:
+
+```bash
+ceft-shell net setup
+```
+
+Eso deja `/usr/local/bin/ceft-net` (root) y un sudoers que solo permite ese programa. Un `.conf` de WireGuard va en `/etc/wireguard/NOMBRE.conf`. Tailscale, la primera vez, muestra el enlace para iniciar sesión; `tailscaled` se enciende desde la página.
 
 ## Temas
 

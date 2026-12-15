@@ -6,7 +6,8 @@
   "fontMono": "JetBrainsMono Nerd Font",
   "fontSize": 13,
   "clock24h": true,
-  "clockSeconds": false,
-  "dateFormat": "ddd, dd/MM",
-  "animations": true
+  "clockSeconds": true,
+  "dateFormat": "dddd d 'de' MMMM",
+  "animations": true,
+  "clockTimezone": "America/Caracas"
 }

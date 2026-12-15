@@ -4,11 +4,12 @@ import QtQuick
 import QtQuick.Layouts
 import qs
 import qs.desktop
+import qs.dock
 
 CCPage {
   id: page
   title: "Escritorio"
-  subtitle: "Widgets, ciudad del clima, relojes del mundo y perfil"
+  subtitle: "Widgets, ciudad del clima, relojes del mundo, dock y perfil"
 
   readonly property string home: Quickshell.env("HOME")
   readonly property var allWidgets: [
@@ -294,6 +295,62 @@ CCPage {
         visible: avField.text.trim() !== (page.prof.avatar ?? "")
         onClicked: avField.accepted()
       }
+    }
+  }
+
+  // ── Dock flotante ──
+  CCGroup {
+    title: "Dock de aplicaciones"
+    icon: "dock_to_bottom"
+    subtitle: "Barra flotante con apps ancladas y en ejecución (clic derecho para anclar/desanclar)"
+    CCRow {
+      label: "Solo dock"
+      desc: "Oculta la barra de arriba; queda solo el dock (launcher/CC por atajos)"
+      icon: "dock_to_bottom"
+      modified: CCCustom.barIsSet("enabled")
+      CCSwitch {
+        checked: CCCustom.barGet("enabled") === false
+        onToggled: v => CCCustom.setBar("enabled", !v)
+      }
+    }
+    CCRow {
+      label: "Activar dock"
+      desc: "Mostrar el dock en cada monitor"
+      icon: "visibility"
+      CCSwitch { checked: DockService.enabled; onToggled: v => DockService.set("enabled", v) }
+    }
+    CCRow {
+      label: "Borde"
+      desc: "Dónde aparece la cápsula"
+      icon: "border_bottom"
+      CCSegmented {
+        options: [
+          { v: "bottom", l: "Abajo", icon: "dock_to_bottom" },
+          { v: "left", l: "Izquierda", icon: "dock_to_left" },
+          { v: "right", l: "Derecha", icon: "dock_to_right" }
+        ]
+        value: DockService.edge
+        onPicked: v => DockService.set("edge", v)
+      }
+    }
+    CCRow {
+      label: "Ocultar con ventanas"
+      desc: "Visible en escritorio vacío; con apps abiertas se esconde (peek al borde)"
+      icon: "visibility_off"
+      CCSwitch { checked: DockService.autohide; onToggled: v => DockService.set("autohide", v) }
+    }
+    CCRow {
+      label: "Apps en ejecución"
+      desc: "Mostrar las ventanas abiertas aunque no estén ancladas"
+      icon: "apps"
+      CCSwitch { checked: DockService.showRunning; onToggled: v => DockService.set("showRunning", v) }
+    }
+    CCRow {
+      label: "Botón del launcher"
+      desc: "Ícono para abrir el lanzador de aplicaciones"
+      icon: "apps"
+      last: true
+      CCSwitch { checked: DockService.hasLauncher; onToggled: v => DockService.set("launcher", v) }
     }
   }
 }

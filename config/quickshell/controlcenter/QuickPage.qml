@@ -11,6 +11,28 @@ CCPage {
 
   Component.onCompleted: { CCCustom.refreshWalls(); CCCustom.refreshNight(); GameMode.refresh() }
 
+  CCGroup {
+    title: "Micrófono del teléfono"
+    icon: "mic"
+    subtitle: MicToUp.statusText
+    headerExtra: [
+      CCButton { compact: true; icon: "tune"; label: "Abrir"; onClicked: CCState.tab = "mic" }
+    ]
+    CCRow {
+      label: "Reconocimiento de voz (Whisper)"
+      desc: "Solo controla Whisper. Ceft y el micrófono remoto permanecen activos."
+      icon: "hearing"
+      CCSwitch { checked: MicToUp.whisperEnabled; onToggled: v => MicToUp.setWhisperEnabled(v) }
+    }
+    CCRow {
+      label: "Recibir audio"
+      desc: MicToUp.live ? (MicToUp.session.name + " conectado") : "Misma Wi-Fi. Ceft, en el móvil, aparece solo cuando el receptor está encendido."
+      icon: "smartphone"
+      last: true
+      CCSwitch { checked: MicToUp.wantRunning; onToggled: v => MicToUp.setRunning(v) }
+    }
+  }
+
   // ── Modo juego ──
   CCGroup {
     title: "Modo juego"
@@ -137,9 +159,19 @@ CCPage {
       label: "Estilo"
       icon: "style"
       modified: CCCustom.barIsSet("style")
+      // Caller: ControlCenter Quick tab. Schema: bar.json style. Plan: Isla pegada layouts Impasto.
       CCSegmented {
-        options: [{ v: "hug", l: "Pegada" }, { v: "float", l: "Flotante" }, { v: "islands", l: "Islas" }]
-        value: CCCustom.barGet("style")
+        options: [
+          { v: "hug", l: "Pegada" },
+          { v: "float", l: "Flotante" },
+          { v: "grouped", l: "Agrupada" },
+          { v: "spread", l: "Extrema" },
+          { v: "capsule", l: "Una isla" }
+        ]
+        value: {
+          const s = CCCustom.barGet("style")
+          return s === "islands" ? "grouped" : s
+        }
         onPicked: v => CCCustom.setBar("style", v)
       }
     }
