@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Arranca Quickshell y deja inicio y salida en un log que sobrevive al de /run.
+# Si Quickshell sale sin un pedido de recarga, lo vuelve a arrancar.
+# Lo llaman el autostart de Hyprland y `ceft-shell reload`.
+set -u
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ceft-shell"
+LOG="$STATE_DIR/quickshell-lifecycle.log"
+RELOAD_FLAG="$STATE_DIR/quickshell-reload"
+mkdir -p "$STATE_DIR"
+
+stamp() { date '+%Y-%m-%d %H:%M:%S %z'; }
+
+log_line() {
+    printf '%s %s\n' "$(stamp)" "$*" >> "$LOG"
+}
+
+newest_qs_log() {
+    local newest
+    newest=$(ls -t /run/user/"$(id -u)"/quickshell/by-id/*/log.log 2>/dev/null | head -1 || true)
+    if [ -n "$newest" ]; then
+        printf '%s' "$newest"
+    else
+        printf 'none'
+    fi
+}
+
+log_exit() {
+    local qs_pid=$1 status=$2
+    local signal=none qs_log last_line=none
+    if [ "$status" -gt 128 ]; then
+        local sig_num=$((status - 128))
+        signal=$(kill -l "$sig_num" 2>/dev/null || printf '%s' "$sig_num")
+    fi
+    qs_log=$(newest_qs_log)
+    if [ "$qs_log" != none ] && [ -f "$qs_log" ]; then
+        last_line=$(tail -n 1 "$qs_log" | tr '\n' ' ')
+    fi
+    log_line "quickshell exit pid=$qs_pid status=$status signal=$signal log=$qs_log last=${last_line}"
+}
+
+log_line "wrapper start pid=$$"
+rm -f "$RELOAD_FLAG"
+
+while true; do
+    quickshell "$@" &
+    qs_pid=$!
+    log_line "quickshell start pid=$qs_pid wrapper=$$"
+
+    wait "$qs_pid"
+    status=$?
+    log_exit "$qs_pid" "$status"
+
+    if [ -f "$RELOAD_FLAG" ]; then
+        log_line "quickshell stopped for reload, wrapper pid=$$ exiting"
+        exit 0
+    fi
+
+    log_line "quickshell restarting after unexpected exit status=$status"
+done

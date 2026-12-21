@@ -49,7 +49,7 @@ local function defaults(S)
         { "monitor.prev", "$mod + comma",  dsp.focus({ monitor = "-1" }) },
 
         -- Sesión
-        { "session.reload", "$mod + CTRL + R", dsp.exec_cmd("ceft-shell reload || (hyprctl reload; pkill quickshell; quickshell)") },
+        { "session.reload", "$mod + CTRL + R", dsp.exec_cmd("ceft-shell reload || (hyprctl reload; mkdir -p $HOME/.local/state/ceft-shell; : > $HOME/.local/state/ceft-shell/quickshell-reload; pkill quickshell; $HOME/ceft-shell/bin/ceft-quickshell)") },
         { "session.exit",   "$mod + CTRL + Q", dsp.exec_cmd("qs ipc call power request logout") },   -- por PowerGuard: avisa si hay pacman/descargas/grabación
 
         -- Apps

@@ -366,9 +366,16 @@ cmd_mic() {
 cmd_reload() {
     in_hypr || die "no estás dentro de Hyprland"
     hyprctl reload >/dev/null && ok "Hyprland recargado"
+    mkdir -p "$STATE_DIR"
+    printf '%s reload requested pid=%s\n' "$(date '+%Y-%m-%d %H:%M:%S %z')" "$$" >> "$STATE_DIR/quickshell-lifecycle.log"
+    : > "$STATE_DIR/quickshell-reload"
     pkill -x quickshell 2>/dev/null || true
     for _ in $(seq 20); do pgrep -x quickshell >/dev/null || break; sleep 0.1; done
-    setsid -f quickshell >/dev/null 2>&1 && ok "Quickshell reiniciado"
+    # El proceso anterior pudo haber arrancado sin el envoltorio: deja constancia si ya no está.
+    if ! pgrep -x quickshell >/dev/null; then
+        printf '%s quickshell stopped for reload\n' "$(date '+%Y-%m-%d %H:%M:%S %z')" >> "$STATE_DIR/quickshell-lifecycle.log"
+    fi
+    setsid -f "$CEFT_DIR/bin/ceft-quickshell" >/dev/null 2>&1 && ok "Quickshell reiniciado"
 }
 
 cmd_doctor() {

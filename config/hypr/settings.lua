@@ -17,7 +17,7 @@ return {
         --   runner   = "pkill wofi || wofi --show run"
         launcher = "qs ipc call launcher toggle",      -- SUPER+M
         runner   = "qs ipc call launcher run",         -- SUPER+SHIFT+M
-        bar      = "quickshell",
+        bar      = "$HOME/ceft-shell/bin/ceft-quickshell",
     },
 
     -- SUPER+Tab / SUPER+SHIFT+Tab recorren esta lista (el primero es el de inicio).
